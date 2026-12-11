@@ -370,6 +370,9 @@ export class AppStack extends Stack {
         routeKey: "$context.routeKey",
         status: "$context.status",
         integrationError: "$context.integrationErrorMessage",
+        errorResponseType: "$context.error.responseType",
+        integrationStatus: "$context.integration.integrationStatus",
+        backendStatus: "$context.integration.status",
       }),
     };
     stage.defaultRouteSettings = {
