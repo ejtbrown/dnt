@@ -9,6 +9,7 @@
   "cognitoPoolId": "us-east-2_yRwS7loCA",
   "cognitoClientId": "1i0f1djgak96e8v5r8etc80vpo",
   "authDomain": "https://login.auth.ejtbrown.com/signin",
+  "botTrustAnchorArn": "arn:aws:rolesanywhere:us-east-2:264702148921:trust-anchor/e4129fd9-0001-48ce-b4b9-a6b06a447ffd",
   "agentRoles": [],
   "repositoryOwnerId": "9349498",
   "repositoryId": "1451000902",

@@ -53,7 +53,9 @@ test("official MCP client initializes stateless HTTP, discovers complete typed t
     const openapi = JSON.parse(readFileSync("public/openapi.json", "utf8"));
     const expected = Object.values(openapi.paths)
       .flatMap((methods: any) =>
-        Object.values(methods).map((o: any) => o.operationId),
+        Object.values(methods)
+          .filter((operation: any) => operation["x-dnt-mcp"] !== false)
+          .map((operation: any) => operation.operationId),
       )
       .sort();
     assert.deepEqual(operations.map((o) => o.operationId).sort(), expected);

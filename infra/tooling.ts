@@ -3,6 +3,7 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import * as codebuild from "aws-cdk-lib/aws-codebuild";
 import * as logs from "aws-cdk-lib/aws-logs";
 import { Construct } from "constructs";
+import { botEnrollmentPolicies } from "./bots.js";
 import { deploymentOidcSubject, type Config } from "./config.js";
 export const qualifier = "dntkit001";
 export class ToolingStack extends Stack {
@@ -118,6 +119,8 @@ export class ToolingStack extends Stack {
         resources: [arn("sns", config.region, "dnt-app-changes")],
       }),
     );
+    const botAccess = arn("iam", "", "policy/dnt-bot-access");
+    runtimeBoundary.addStatements(...botEnrollmentPolicies(config, botAccess));
     const allow = (
       actions: string[],
       resources: string[],
@@ -283,6 +286,22 @@ export class ToolingStack extends Stack {
         "iam:UntagRole",
       ],
       [appRoles],
+    );
+    allow(
+      [
+        "iam:CreatePolicy",
+        "iam:DeletePolicy",
+        "iam:GetPolicy",
+        "iam:GetPolicyVersion",
+        "iam:CreatePolicyVersion",
+        "iam:DeletePolicyVersion",
+        "iam:ListPolicyVersions",
+        "iam:SetDefaultPolicyVersion",
+        "iam:ListEntitiesForPolicy",
+        "iam:TagPolicy",
+        "iam:UntagPolicy",
+      ],
+      [botAccess],
     );
     allow(["iam:PassRole"], [appRoles], {
       StringEquals: { "iam:PassedToService": "lambda.amazonaws.com" },

@@ -1853,3 +1853,37 @@ dialog.work-item-dialog .dialog-title {
   border-radius: 0.5rem;
   color: var(--muted);
 }
+
+.bot-layout {
+  display: grid;
+  grid-template-columns: minmax(150px, 245px) minmax(0, 1fr);
+  gap: 24px;
+}
+.bot-layout > :only-child {
+  grid-column: 1 / -1;
+}
+.bot-layout nav .nav-item {
+  text-align: left;
+  flex-wrap: wrap;
+}
+.bot-layout nav small {
+  color: var(--muted);
+}
+.bot-role {
+  overflow-wrap: anywhere;
+}
+.bot-form fieldset {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin: 0;
+  padding: 12px;
+}
+.bot-projects {
+  margin-top: 24px;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 700px) {
+  .bot-layout {
+    grid-template-columns: 1fr;
+  }
+}

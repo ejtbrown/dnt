@@ -186,10 +186,14 @@ export function UserPicker({
   project,
   select,
 }: {
-  project: string;
+  project?: string;
   select: (user: DirectoryUser) => void;
 }) {
-  const [search, setSearch] = useDraftState("member-picker:search", "");
+  const [search, setSearch] = useDraftState(
+    project ? "member-picker:search" : "bot-boss-picker:search",
+    "",
+  );
+  const directory = project ? `/projects/${project}/users` : "/bots/people";
   const [result, setResult] = useState<Page<DirectoryUser>>();
   const [queried, setQueried] = useState("");
   const [busy, setBusy] = useState(false);
@@ -200,7 +204,7 @@ export function UserPicker({
     const query = cursor ? queried : search;
     try {
       const page = await api<Page<DirectoryUser>>(
-        `/projects/${project}/users?${new URLSearchParams({ search: query, limit: "20", ...(cursor ? { cursor } : {}) })}`,
+        `${directory}?${new URLSearchParams({ search: query, limit: "20", ...(cursor ? { cursor } : {}) })}`,
       );
       setResult((previous) => ({
         ...page,

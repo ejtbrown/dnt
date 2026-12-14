@@ -1,3 +1,4 @@
+import { BotsPage } from "./bots.js";
 import {
   DocumentVersions,
   currentDocumentTree,
@@ -240,6 +241,7 @@ function App({
     Record<string, ProjectSignals | undefined>
   >({});
   const [tab, setTab] = useDraftState<Tab>("app:tab", "Board");
+  const [showBots, setShowBots] = useDraftState("app:showBots", false);
   const [items, setItems] = useState<WorkItem[]>([]);
   const [search, setSearch] = useDraftState("app:search", "");
   const [tree, setTree] = useDraftState<Role>("app:tree", "User");
@@ -524,6 +526,7 @@ function App({
     )
       return;
     setTab("Board");
+    setShowBots(false);
     setSearch("");
     setSelectedDoc(undefined);
     setEditDoc(false);
@@ -655,6 +658,7 @@ function App({
           signals={projectSignals}
           onChange={(value) => {
             navigate("/");
+            setShowBots(false);
             setSlug(value);
             // Administrative sections are only available to project administrators.
             if (
@@ -674,6 +678,16 @@ function App({
             <Plus size={15} /> New project
           </button>
         )}
+        <button
+          className={showBots ? "nav-item active" : "nav-item"}
+          disabled={busy || editDoc}
+          onClick={() => {
+            navigate("/");
+            setShowBots(true);
+          }}
+        >
+          <Users size={18} /> Bots
+        </button>
         <button
           className="quiet dependency-view-button"
           disabled={!slug || busy || editDoc || loading}
@@ -701,10 +715,13 @@ function App({
             return (
               <button
                 disabled={!slug || busy || editDoc}
-                className={tab === t ? "nav-item active" : "nav-item"}
+                className={
+                  !showBots && tab === t ? "nav-item active" : "nav-item"
+                }
                 key={t}
                 onClick={() => {
                   navigate("/");
+                  setShowBots(false);
                   setTab(t);
                   setSearch("");
                 }}
@@ -759,7 +776,7 @@ function App({
             <ChevronRight size={14} />
             <span>{project?.name ?? "Your workspace"}</span>
             <ChevronRight size={14} />
-            <strong>{tab}</strong>
+            <strong>{showBots ? "Bots" : tab}</strong>
           </div>
           <a
             href="/openapi.json"
@@ -772,7 +789,13 @@ function App({
         </header>
         <div className="page">
           {message}
-          {!project ? (
+          {showBots && me ? (
+            <BotsPage
+              admin={me.isDntAdmin}
+              principal={me.principal}
+              projects={projects}
+            />
+          ) : !project ? (
             <div className="empty hero-empty">
               <img
                 className="app-mark"

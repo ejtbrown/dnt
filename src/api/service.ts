@@ -1,4 +1,17 @@
 import {
+  botId,
+  botInput,
+  botPatch,
+  botGrantInput,
+  botKey,
+  botRegistry,
+  botRoleArn,
+  managedBotPrincipal,
+  runnerRoleArn,
+  type Bot,
+} from "../bots/model.js";
+import { requestBotSync } from "../bots/sync.js";
+import {
   changeKey,
   encodeChangeCursor,
   decodeChangeCursor,
@@ -114,6 +127,8 @@ export class Service {
     readonly blobs: Blobs,
     readonly directory: Directory,
     readonly origin = "http://localhost:5173",
+    readonly botAccount = "000000000000",
+    readonly botEnrollmentEnabled = true,
   ) {}
   async handle(req: Request): Promise<Response> {
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -267,7 +282,9 @@ export class Service {
       after?: unknown;
       checks?: Check[];
     }>,
+    workspace?: string,
   ): Promise<Response> {
+    const actingBot = await this.requireActiveBot(req.principal);
     const attribution = this.attribution(req);
     let idempotency: { pk: string; hash: string } | undefined;
     if (req.method === "POST") {
@@ -320,7 +337,10 @@ export class Service {
       after,
       checks: extraChecks = [],
     } = await work();
-    const pk = project?.pk ?? writes.find((w) => w.row.sk === "META")!.row.pk;
+    const pk =
+      workspace ??
+      project?.pk ??
+      writes.find((w) => w.row.sk === "META")!.row.pk;
     if (
       project &&
       !writes.some((w) => w.row.pk === project.pk && w.row.sk === "META")
@@ -376,63 +396,65 @@ export class Service {
       },
       expected: null,
     });
-    const committedProject = writes.find(
-      (w) => w.row.pk === pk && w.row.sk === "META",
-    )!.row;
-    const sequence = committedProject.version;
-    if (!Number.isSafeInteger(sequence) || sequence < 1)
-      throw new Error("Invalid project sequence");
-    const coverage = await this.db.get<ChangeCoverage>(pk, "CHANGE_FEED");
-    if (!coverage)
+    if (!workspace) {
+      const committedProject = writes.find(
+        (w) => w.row.pk === pk && w.row.sk === "META",
+      )!.row;
+      const sequence = committedProject.version;
+      if (!Number.isSafeInteger(sequence) || sequence < 1)
+        throw new Error("Invalid project sequence");
+      const coverage = await this.db.get<ChangeCoverage>(pk, "CHANGE_FEED");
+      if (!coverage)
+        writes.push({
+          row: {
+            pk,
+            sk: "CHANGE_FEED",
+            version: 1,
+            value: { firstSequence: sequence },
+          },
+          expected: null,
+        });
+      const change: ChangeEvent = {
+        eventId: `${pk}/${changeKey(sequence)}`,
+        sequence,
+        project: pk.slice("PROJECT#".length),
+        action,
+        // Project membership is an invalidation event, not a directory disclosure.
+        target: action.startsWith("membership.")
+          ? pk.slice("PROJECT#".length)
+          : target,
+        at: now(),
+      };
+      const entity = (after ?? before) as any;
+      if (entity?.id && Number.isSafeInteger(entity.version)) {
+        if (action.startsWith("item."))
+          change.resource = {
+            entityType: "work_item",
+            id: entity.id,
+            version: entity.version,
+            kind: entity.kind,
+          };
+        else if (action.startsWith("document."))
+          change.resource = {
+            entityType: "document",
+            id: entity.id,
+            version: entity.version,
+            tree: entity.tree,
+          };
+        else if (action.startsWith("comment."))
+          change.resource = {
+            entityType: entity.commentId ? "reaction" : "comment",
+            id: entity.id,
+            version: entity.version,
+            itemId: entity.itemId,
+            ...(entity.commentId ? { commentId: entity.commentId } : {}),
+          };
+      }
       writes.push({
-        row: {
-          pk,
-          sk: "CHANGE_FEED",
-          version: 1,
-          value: { firstSequence: sequence },
-        },
+        row: { pk, sk: changeKey(sequence), version: 1, value: change },
         expected: null,
       });
-    const change: ChangeEvent = {
-      eventId: `${pk}/${changeKey(sequence)}`,
-      sequence,
-      project: pk.slice("PROJECT#".length),
-      action,
-      // Project membership is an invalidation event, not a directory disclosure.
-      target: action.startsWith("membership.")
-        ? pk.slice("PROJECT#".length)
-        : target,
-      at: now(),
-    };
-    const entity = (after ?? before) as any;
-    if (entity?.id && Number.isSafeInteger(entity.version)) {
-      if (action.startsWith("item."))
-        change.resource = {
-          entityType: "work_item",
-          id: entity.id,
-          version: entity.version,
-          kind: entity.kind,
-        };
-      else if (action.startsWith("document."))
-        change.resource = {
-          entityType: "document",
-          id: entity.id,
-          version: entity.version,
-          tree: entity.tree,
-        };
-      else if (action.startsWith("comment."))
-        change.resource = {
-          entityType: entity.commentId ? "reaction" : "comment",
-          id: entity.id,
-          version: entity.version,
-          itemId: entity.itemId,
-          ...(entity.commentId ? { commentId: entity.commentId } : {}),
-        };
     }
-    writes.push({
-      row: { pk, sk: changeKey(sequence), version: 1, value: change },
-      expected: null,
-    });
     // Retain deduplication records. Never silently repeat a create after TTL expiry.
     if (idempotency)
       writes.push({
@@ -461,6 +483,7 @@ export class Service {
             },
           ]
         : [];
+    if (actingBot) extraChecks.push(actingBot);
     for (const check of extraChecks) {
       if (
         !writes.some((w) => w.row.pk === check.pk && w.row.sk === check.sk) &&
@@ -601,6 +624,237 @@ export class Service {
       },
     };
   }
+  async requireActiveBot(principal: string) {
+    const id = managedBotPrincipal(principal);
+    if (!id) return;
+    const bot = await this.db.get<Bot>(botRegistry, botKey(id));
+    if (
+      bot?.value.status !== "ready" ||
+      principal !== `iam:${bot.value.roleArn}`
+    )
+      throw new HttpError(403, "Bot identity is inactive");
+    return bot;
+  }
+  async bots(req: Request, path: string[]): Promise<Response> {
+    if (
+      !req.path.startsWith("/api/v1/") ||
+      !req.principal.startsWith("cognito:")
+    )
+      throw new HttpError(403, "Bot management requires a human DNT account");
+    const admin = await this.isDntAdmin(req.principal);
+    const [id, section, subject] = path;
+    const { method } = req;
+    if (!id && method === "GET") {
+      const page = await this.page<Bot>(botRegistry, "BOT#", req);
+      return {
+        status: 200,
+        body: {
+          ...page,
+          items: page.items.filter(
+            (bot) =>
+              admin ||
+              (bot.status !== "deleted" && bot.bosses.includes(req.principal)),
+          ),
+        },
+      };
+    }
+    if (!id && method === "POST") {
+      if (!admin)
+        throw new HttpError(403, "Only a DNT administrator can create bots");
+      if (!this.botEnrollmentEnabled)
+        throw new HttpError(
+          503,
+          "Configure the IAM Roles Anywhere trust anchor before creating a bot",
+        );
+      const input = botInput.parse(req.body);
+      await this.verifyBosses(input.bosses);
+      return this.mutate(
+        req,
+        undefined,
+        undefined,
+        async () => {
+          const id = randomUUID();
+          const bot: Bot = {
+            ...input,
+            id,
+            roleArn: botRoleArn(this.botAccount, id),
+            version: 1,
+            status: "provisioning",
+            createdAt: now(),
+            updatedAt: now(),
+          };
+          return {
+            response: { status: 202, body: bot, headers: { etag: '"1"' } },
+            action: "bot.created",
+            target: id,
+            after: bot,
+            writes: [
+              { row: row(botRegistry, botKey(id), bot), expected: null },
+              await requestBotSync(this.db, id),
+            ],
+          };
+        },
+        botRegistry,
+      );
+    }
+    if (id === "people" && !section && method === "GET" && admin) {
+      const limit = req.query?.limit ?? "25";
+      const search = req.query?.search ?? "";
+      const cursor = req.query?.cursor;
+      if (
+        !/^\d+$/.test(limit) ||
+        +limit < 1 ||
+        +limit > 60 ||
+        search.length > 128 ||
+        (cursor?.length ?? 0) > 4096
+      )
+        throw new HttpError(400, "Invalid directory search");
+      const page = await this.directory.users(search, +limit, cursor);
+      return {
+        status: 200,
+        body: { ...page, items: page.items.filter((user) => user.enabled) },
+      };
+    }
+    if (!id || !botId.safeParse(id).success)
+      throw new HttpError(404, "Bot not found");
+    const bot = await this.db.get<Bot>(botRegistry, botKey(id));
+    if (!bot || (!admin && !bot.value.bosses.includes(req.principal)))
+      throw new HttpError(404, "Bot not found");
+    if (!section && method === "GET")
+      return {
+        status: 200,
+        body: bot.value,
+        headers: { etag: `"${bot.version}"` },
+      };
+    if (section === "projects" && path.length <= 3) {
+      const principal = `iam:${bot.value.roleArn}`;
+      if (!subject && method === "GET")
+        return {
+          status: 200,
+          body: await this.page<Membership>(
+            `PRINCIPAL#${principal}`,
+            "PROJECT#",
+            req,
+          ),
+        };
+      if (!admin)
+        throw new HttpError(
+          403,
+          "Only a DNT administrator can change bot grants",
+        );
+      const project = slugSchema.parse(subject);
+      const base = `/api/v1/projects/${project}/members`;
+      if (method === "POST") {
+        const input = botGrantInput.parse(req.body);
+        return this.dispatch({
+          ...req,
+          path: base,
+          body: { ...input, principal },
+        });
+      }
+      if (method === "DELETE")
+        return this.dispatch({
+          ...req,
+          path: `${base}/${encodeURIComponent(principal)}`,
+        });
+    }
+    if (!section && method === "PATCH") {
+      const patch = botPatch.parse(req.body);
+      if (patch.codexHosts && !admin)
+        throw new HttpError(
+          403,
+          "Only a DNT administrator can change Codex host access",
+        );
+      if (patch.bosses && !admin)
+        throw new HttpError(403, "Only a DNT administrator can change bosses");
+      if (patch.bosses) await this.verifyBosses(patch.bosses);
+      if (bot.value.status !== "ready")
+        throw new HttpError(409, "Wait for IAM enrollment before editing");
+      this.expected(req, bot);
+      return this.mutate(
+        req,
+        undefined,
+        undefined,
+        async () => {
+          const value: Bot = {
+            ...bot.value,
+            ...patch,
+            version: bot.version + 1,
+            updatedAt: now(),
+          };
+          return {
+            response: {
+              status: 200,
+              body: value,
+              headers: { etag: `"${value.version}"` },
+            },
+            action: "bot.updated",
+            target: id,
+            before: bot.value,
+            after: value,
+            writes: [
+              {
+                row: row(botRegistry, botKey(id), value),
+                expected: bot.version,
+              },
+            ],
+          };
+        },
+        botRegistry,
+      );
+    }
+    if (
+      admin &&
+      ((!section && method === "DELETE") ||
+        (section === "reconcile" && path.length === 2 && method === "POST"))
+    ) {
+      if (bot.value.status === "deleted")
+        return { status: 200, body: bot.value };
+      const deleting = method === "DELETE";
+      if (!deleting && bot.value.status === "ready")
+        return { status: 200, body: bot.value };
+      if (deleting) this.expected(req, bot);
+      return this.mutate(
+        req,
+        undefined,
+        undefined,
+        async () => {
+          const value: Bot = {
+            ...bot.value,
+            status: deleting ? "deleting" : bot.value.status,
+            error: undefined,
+            version: bot.version + 1,
+            updatedAt: now(),
+          };
+          return {
+            response: {
+              status: 202,
+              body: value,
+              headers: { etag: `"${value.version}"` },
+            },
+            action: deleting ? "bot.deleted" : "bot.reconciled",
+            target: id,
+            writes: [
+              {
+                row: row(botRegistry, botKey(id), value),
+                expected: bot.version,
+              },
+              await requestBotSync(this.db, id),
+            ],
+          };
+        },
+        botRegistry,
+      );
+    }
+    throw new HttpError(405, "Method not allowed");
+  }
+  private async verifyBosses(bosses: string[]) {
+    const users = await Promise.all(
+      bosses.map((principal) => this.directory.resolve(principal)),
+    );
+    if (users.some((user) => !user?.enabled))
+      throw new HttpError(400, "Choose enabled human DNT users as bot bosses");
+  }
   async dispatch(req: Request): Promise<Response> {
     let path: string[];
     try {
@@ -625,6 +879,57 @@ export class Service {
     )
       return this.readPublicDocument(child);
     if (!req.principal) throw new HttpError(401, "Authentication required");
+    if (req.principal === `iam:${runnerRoleArn(this.botAccount)}`) {
+      if (
+        !req.path.startsWith("/agent/v1/") ||
+        method !== "GET" ||
+        resource !== "runner" ||
+        slug !== "bots" ||
+        child
+      )
+        throw new HttpError(
+          403,
+          "This identity only reads the runner registry",
+        );
+      const page = await this.page<Bot>(botRegistry, "BOT#", req);
+      return {
+        status: 200,
+        body: {
+          ...page,
+          items: page.items
+            .filter((bot) => bot.status === "ready" && bot.profileArn)
+            .map(({ id, roleArn, profileArn, codexHosts, version }) => ({
+              id,
+              roleArn,
+              profileArn,
+              codexHosts: codexHosts ?? [],
+              version,
+            })),
+        },
+      };
+    }
+    const activeBot = await this.requireActiveBot(req.principal);
+    if (resource === "bots" && slug === "self" && !child && method === "GET") {
+      if (!activeBot || !req.path.startsWith("/agent/v1/"))
+        throw new HttpError(
+          403,
+          "This route requires an enrolled bot identity",
+        );
+      const {
+        id,
+        name,
+        soul,
+        bosses,
+        codexHosts = [],
+        version,
+      } = activeBot.value;
+      return {
+        status: 200,
+        body: { id, name, soul, bosses, codexHosts, version },
+        headers: { etag: `"${version}"` },
+      };
+    }
+    if (resource === "bots") return this.bots(req, path.slice(1));
     if (
       resource === "documents" &&
       slug &&
@@ -864,6 +1169,9 @@ export class Service {
         };
       if (!id && method === "POST") {
         const input = memberInput.parse(req.body);
+        const assignedBot = await this.requireActiveBot(input.principal);
+        if (assignedBot && input.role === "Administrator")
+          throw new HttpError(400, "Bots can have User or Maintainer access");
         return this.mutate(req, membership, project, async () => {
           const key = memberKey(input.principal, slug);
           const old = await this.db.get<Membership>(key.pk, key.sk);
@@ -877,7 +1185,9 @@ export class Service {
           if (administrators < 1)
             throw new HttpError(409, "A project must retain an administrator");
           const value: Membership = {
-            ...(await this.memberDetails(input.principal)),
+            ...(assignedBot
+              ? { name: assignedBot.value.name }
+              : await this.memberDetails(input.principal)),
             ...input,
             project: slug,
             version: (old?.version ?? 0) + 1,
@@ -886,6 +1196,7 @@ export class Service {
             response: { status: old ? 200 : 201, body: value },
             action: "membership.set",
             target: input.principal,
+            checks: assignedBot ? [assignedBot] : [],
             writes: [
               {
                 row: row(key.pk, key.sk, value),

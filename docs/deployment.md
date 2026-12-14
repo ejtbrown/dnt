@@ -10,7 +10,7 @@ For a new installation:
 2. Set all values in `config/deploy.json`: account, region, hosted zone, domain, repository, immutable GitHub repository/owner IDs, trusted runner actor IDs, CodeConnections ARN, pool/client IDs, `mcpCognitoClientId`, trusted `mcpClientMetadataUrls`, and auth domain. Pool/client IDs are public identifiers; client secrets must never enter this browser application.
 3. Declare `dnt-admin` in the shared identity service group manifest, then add the initial operator to that Cognito group. dnt verifies current membership when creating or deleting projects; there is no deployment allowlist. Creation gives that account project Administrator rights, and deletion requires both permissions.
 4. Grant your CodeConnections GitHub App access to the repository and configure GitHub's AWS OIDC provider. Limit the App's repository selection because connection-token access is scoped to the connection.
-5. Register agent IAM role ARNs in `agentRoles` before granting project membership. The application does not create IAM identities.
+5. Register externally managed agent IAM role ARNs in `agentRoles`. DNT-managed bots enroll automatically when `botTrustAnchorArn` is configured.
 
 ## Initial tooling setup
 
@@ -57,6 +57,16 @@ After deployment, obtain `AgentApi`, `AgentInvokeArn`, `McpUrl`, and `Url` from 
 Additional people must first be invited through the shared Cognito process. The app does not send invitations or create users. Have each person sign in and copy their `cognito:<sub>` identity from the workspace, or obtain their subject from the shared pool's user record. A project Administrator grants that identity membership. Never use email addresses as membership keys.
 
 For an agent role, attach an IAM policy with `execute-api:Invoke` limited to the actual `AgentInvokeArn`. Add the canonical role ARN to the deployment's `agentRoles`, deploy, then grant `iam:arn:aws:iam::ACCOUNT:role/PATH/ROLE` the appropriate project role. Do not grant application-data bucket access to agents; all operations use the API.
+
+## DNT-managed bot identities
+
+Configure `botTrustAnchorArn` in `config/deploy.json` with the canonical IAM Roles Anywhere trust anchor ARN in the DNT AWS account and region. Deploy the updated tooling boundary before the application stack using the existing bootstrap procedure. An empty setting keeps new bot enrollment unavailable.
+
+A DNT administrator can create a bot in **Bots**. DNT commits the bot and its enrollment request together. The existing stream worker provisions an IAM role under `/dnt/bots/` and an IAM Roles Anywhere profile limited to that role. The bot ID is permanent and the role trusts a certificate whose subject common name is `dnt-bot-<id>` from the configured trust anchor. Issue and install that certificate and its private key on the runner through the trusted CA workflow. DNT returns the role and profile ARNs after enrollment. The runner can poll `GET /agent/v1/bots/self` with the bot’s own temporary AWS credentials to retrieve its current profile and version. The `dnt-openclaw-runner` workload identity can read the ready-bot registry at `GET /agent/v1/runner/bots` so Skully can reconcile its installed bots. Bot profiles include the Codex hosts granted by DNT administrators.
+
+A DNT administrator who administers a project can grant that project to a bot as User or Maintainer. The permissions apply throughout the project. The existing application role rules apply to all work and all callers. DNT checks current membership on each request and checks it again at mutation commit. The IAM role grants invocation of the DNT agent API. Additional AWS access requires its own IAM policy design.
+
+Deletion denies new DNT requests immediately. The worker then deletes the owned Roles Anywhere profile and IAM role. The DNT bot record stays as a tombstone, and retained project membership history cannot reactivate it. **Retry IAM synchronization** queues another attempt when AWS cleanup or provisioning fails. Inspect the shared group/identity worker logs and failure queue for details. Never remove a role or profile that is missing the bot ownership tag.
 
 ## Live smoke checks
 

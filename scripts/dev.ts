@@ -1,3 +1,5 @@
+import { botRegistry } from "../src/bots/model.js";
+import { synchronizeBot } from "../src/bots/sync.js";
 import { MemoryDirectory } from "../src/groups/memory.js";
 import { synchronize } from "../src/groups/sync.js";
 import { createServer } from "node:http";
@@ -53,6 +55,10 @@ const db = new LocalStore();
 const principal = "cognito:local-developer";
 const directory = new MemoryDirectory(false, [principal]);
 const service = new Service(db, new LocalBlobs(), directory);
+const localBotRoles = {
+  provision: async () => undefined,
+  remove: async () => {},
+};
 // Local identity exists only in this loopback development server, never in Lambda.
 const vite = await createViteServer({
   server: { middlewareMode: true },
@@ -111,9 +117,12 @@ const server = createServer(async (request, response) => {
       body,
     });
     if (result.status < 300 && request.method !== "GET") {
-      for (const row of db.rows.values())
+      for (const row of db.rows.values()) {
         if (row.sk === "GROUP_SYNC" && row.value.status === "pending")
           await synchronize(db, directory, service.origin, row.value.project);
+        if (row.pk === botRegistry && row.sk.startsWith("BOT_SYNC#"))
+          await synchronizeBot(db, localBotRoles, row.value.id);
+      }
     }
     response.writeHead(result.status, {
       "content-type": "application/json",
