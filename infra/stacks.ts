@@ -314,9 +314,18 @@ export class AppStack extends Stack {
       environment: {
         TABLE_NAME: data.table.tableName,
         CONTENT_BUCKET: data.content.bucketName,
+        COGNITO_POOL_ID: poolId.valueAsString,
       },
     });
     data.table.grantReadWriteData(botIntegrations);
+    botIntegrations.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["cognito-idp:AdminGetUser", "cognito-idp:ListUsers"],
+        resources: [
+          `arn:aws:cognito-idp:${config.region}:${config.account}:userpool/${poolId.valueAsString}`,
+        ],
+      }),
+    );
     data.content.grantRead(botIntegrations, "bot-avatars/*");
     data.content.grantPut(botIntegrations, "bot-avatars/*");
     const secretArn = (name: string) =>

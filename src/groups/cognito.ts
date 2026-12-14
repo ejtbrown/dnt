@@ -9,6 +9,7 @@ import {
   ListUsersInGroupCommand,
   AdminAddUserToGroupCommand,
   AdminRemoveUserFromGroupCommand,
+  type AdminGetUserCommandOutput,
   type UserType,
 } from "@aws-sdk/client-cognito-identity-provider";
 import {
@@ -34,6 +35,17 @@ export function directoryUser(user: UserType): DirectoryUser | undefined {
     status: user.UserStatus ?? "UNKNOWN",
   };
 }
+function resolvedUser(
+  user: AdminGetUserCommandOutput,
+): DirectoryUser | undefined {
+  const account = directoryUser({ ...user, Attributes: user.UserAttributes });
+  if (!account) return;
+  const verified = user.UserAttributes?.find(
+    (attribute) => attribute.Name === "email_verified",
+  );
+  return { ...account, emailVerified: verified?.Value === "true" };
+}
+
 export class CognitoDirectory implements Directory {
   constructor(
     readonly poolId: string,
@@ -50,10 +62,7 @@ export class CognitoDirectory implements Directory {
         new AdminGetUserCommand({ UserPoolId: this.poolId, Username: sub }),
         this.options(),
       );
-      const result = directoryUser({
-        ...user,
-        Attributes: user.UserAttributes,
-      });
+      const result = resolvedUser(user);
       if (result?.principal === principal) return result;
     } catch (e) {
       if (code(e) !== "UserNotFoundException") throw e;
@@ -78,7 +87,7 @@ export class CognitoDirectory implements Directory {
       }),
       this.options(),
     );
-    const result = directoryUser({ ...user, Attributes: user.UserAttributes });
+    const result = resolvedUser(user);
     return result?.principal === principal ? result : undefined;
   }
   async isDntAdmin(principal: string) {

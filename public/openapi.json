@@ -9443,6 +9443,53 @@
                 "version": {
                   "type": "integer",
                   "minimum": 1
+                },
+                "slack": {
+                  "type": "object",
+                  "properties": {
+                    "teamId": {
+                      "type": "string"
+                    },
+                    "appId": {
+                      "type": "string"
+                    },
+                    "userId": {
+                      "type": "string"
+                    },
+                    "dmUsers": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "channels": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "generalConversation": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "generalConversation"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "teamId",
+                    "appId",
+                    "userId",
+                    "dmUsers",
+                    "channels"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -9589,6 +9636,9 @@
               "type": "string",
               "pattern": "^[CG][A-Z0-9]{8,31}$"
             }
+          },
+          "generalConversation": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -9608,6 +9658,9 @@
               "pattern": "^[CG][A-Z0-9]{8,31}$"
             }
           },
+          "generalConversation": {
+            "type": "boolean"
+          },
           "version": {
             "type": "integer",
             "minimum": 1
@@ -9615,6 +9668,7 @@
         },
         "required": [
           "channels",
+          "generalConversation",
           "version"
         ],
         "additionalProperties": false
@@ -10143,6 +10197,9 @@
               "type": "string",
               "pattern": "^[CG][A-Z0-9]{8,31}$"
             }
+          },
+          "slackGeneralConversation": {
+            "type": "boolean"
           }
         },
         "required": [

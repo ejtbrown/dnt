@@ -13,10 +13,12 @@ import {
 } from "../src/bots/integration-clients.js";
 import {
   integrationKey,
+  slackMessagingVersion,
   type BotIntegration,
 } from "../src/bots/integrations.js";
 import { botRegistry, type Bot } from "../src/bots/model.js";
 import { reconcileIntegration } from "../src/bots/reconcile-integrations.js";
+import { runnerSlackAccess } from "../src/bots/slack-access.js";
 import { synchronizeBot } from "../src/bots/sync.js";
 
 const admin = "cognito:local-developer";
@@ -95,13 +97,15 @@ test("Slack follows native DNT grant, revoke, project deletion and bot deletion"
       operations.push("create");
       return { appId: "A123456" };
     },
+    update: async () => {},
+    lookupBoss: async () => undefined,
     setIcon: async (_id, avatar) => {
       operations.push("icon");
       assert.equal(avatar, "encoded-avatar");
     },
     install: async () => {
       operations.push("install");
-      return "xoxb-test";
+      return { botToken: "xoxb-test" };
     },
     identify: async () => slackUser,
     invite: async (id, user) => {
@@ -286,4 +290,76 @@ test("Slack treats a missing manager and a missing target as different kick outc
   await assert.rejects(slack.kick(channel, slackUser), /not_in_channel/);
   present = false;
   await slack.kick(channel, slackUser);
+});
+
+test("runner Slack policy uses current project grants and current, verified boss mappings", async () => {
+  const db = new MemoryStore();
+  const id = randomUUID();
+  const boss = "cognito:current";
+  const former = "cognito:former";
+  const roleArn = `arn:aws:iam::123456789012:role/dnt/bots/dnt-bot-${id}`;
+  const bot = { id, roleArn, bosses: [boss] } as Bot;
+  const botChannel = "C0123456789";
+  const unrelated = "C1123456789";
+  const now = Date.now();
+  const state = {
+    slack: {
+      teamId: "T012345678",
+      appId: "A012345678",
+      userId: "U012345678",
+      messagingVersion: slackMessagingVersion,
+      channels: [botChannel, unrelated],
+      dm: {
+        checkedAt: now,
+        bosses: [boss, former],
+        users: { [boss]: "U012345679", [former]: "U012345680" },
+      },
+    },
+  };
+  const grants = ["FIRST", "SECOND"].flatMap((project, i) => [
+    {
+      row: {
+        pk: `PRINCIPAL#iam:${roleArn}`,
+        sk: `PROJECT#${project}`,
+        version: 1,
+        value: { project },
+      },
+      expected: null,
+    },
+    {
+      row: {
+        pk: `PROJECT#${project}`,
+        sk: "META",
+        version: 1,
+        value: {
+          slackChannels: [botChannel],
+          slackGeneralConversation: i === 0,
+        },
+      },
+      expected: null,
+    },
+  ]);
+  await db.commit([
+    ...grants,
+    {
+      row: {
+        pk: botRegistry,
+        sk: integrationKey(id),
+        value: state,
+        version: 1,
+      },
+      expected: null,
+    },
+  ]);
+  const shared = await runnerSlackAccess(db, bot, now);
+  assert.deepEqual(shared?.channels, [
+    { id: botChannel, generalConversation: false },
+  ]);
+  assert.deepEqual(shared?.dmUsers, ["U012345679"]);
+  await db.commit([{ row: grants[2].row, expected: 1, remove: true }]);
+  const remaining = await runnerSlackAccess(db, bot, now + 11 * 60_000);
+  assert.deepEqual(remaining?.channels, [
+    { id: botChannel, generalConversation: true },
+  ]);
+  assert.deepEqual(remaining?.dmUsers, []);
 });

@@ -17,6 +17,7 @@ import {
   slackChannelsInput,
   type BotIntegration,
 } from "../bots/integrations.js";
+import { runnerSlackAccess } from "../bots/slack-access.js";
 import { requestBotSync } from "../bots/sync.js";
 import {
   changeKey,
@@ -931,15 +932,21 @@ export class Service {
         status: 200,
         body: {
           ...page,
-          items: page.items
-            .filter((bot) => bot.status === "ready" && bot.profileArn)
-            .map(({ id, roleArn, profileArn, codexHosts, version }) => ({
-              id,
-              roleArn,
-              profileArn,
-              codexHosts: codexHosts ?? [],
-              version,
-            })),
+          items: await Promise.all(
+            page.items
+              .filter((bot) => bot.status === "ready" && bot.profileArn)
+              .map(async (bot) => {
+                const slack = await runnerSlackAccess(this.db, bot);
+                return {
+                  id: bot.id,
+                  roleArn: bot.roleArn,
+                  profileArn: bot.profileArn,
+                  codexHosts: bot.codexHosts ?? [],
+                  version: bot.version,
+                  ...(slack ? { slack } : {}),
+                };
+              }),
+          ),
         },
       };
     }
@@ -1183,24 +1190,36 @@ export class Service {
           status: 200,
           body: {
             channels: project.value.slackChannels ?? [],
+            generalConversation:
+              project.value.slackGeneralConversation ?? false,
             version: project.version,
           },
           headers: { etag: `"${project.version}"` },
         };
       if (method === "PATCH") {
         this.expected(req, project);
-        const { channels } = slackChannelsInput.parse(req.body);
+        const { channels, generalConversation } = slackChannelsInput.parse(
+          req.body,
+        );
         return this.mutate(req, membership, project, async () => {
           const value = {
             ...project.value,
             slackChannels: channels.sort(),
+            slackGeneralConversation:
+              generalConversation ??
+              project.value.slackGeneralConversation ??
+              false,
             version: project.version + 1,
             updatedAt: now(),
           };
           return {
             response: {
               status: 200,
-              body: { channels: value.slackChannels, version: value.version },
+              body: {
+                channels: value.slackChannels,
+                generalConversation: value.slackGeneralConversation,
+                version: value.version,
+              },
               headers: { etag: `"${value.version}"` },
             },
             writes: [
@@ -1208,8 +1227,15 @@ export class Service {
             ],
             action: "project.slack_channels.updated",
             target: slug,
-            before: { channels: project.value.slackChannels ?? [] },
-            after: { channels: value.slackChannels },
+            before: {
+              channels: project.value.slackChannels ?? [],
+              generalConversation:
+                project.value.slackGeneralConversation ?? false,
+            },
+            after: {
+              channels: value.slackChannels,
+              generalConversation: value.slackGeneralConversation,
+            },
           };
         });
       }

@@ -6,6 +6,7 @@ import {
   SlackClient,
 } from "./integration-clients.js";
 import { integrationKey, type BotIntegration } from "./integrations.js";
+import { CognitoDirectory } from "../groups/cognito.js";
 import { botRegistry } from "./model.js";
 import {
   enrolledBots,
@@ -15,6 +16,7 @@ import {
 const db = new DynamoStore(process.env.TABLE_NAME!);
 const blobs = new S3Blobs(process.env.CONTENT_BUCKET!);
 const secrets = new IntegrationSecrets();
+const directory = new CognitoDirectory(process.env.COGNITO_POOL_ID!);
 
 export async function handler(
   _event: unknown,
@@ -51,7 +53,16 @@ export async function handler(
   for (const bot of bots) {
     if (context.getRemainingTimeInMillis() < 155_000) break;
     try {
-      await reconcileIntegration(db, blobs, bot, secrets, slack, managerError);
+      await reconcileIntegration(
+        db,
+        blobs,
+        bot,
+        secrets,
+        slack,
+        managerError,
+        undefined,
+        directory,
+      );
       if (bot.status === "deleting" || bot.status === "deleted") continue;
       const state = await db.get<BotIntegration>(
         botRegistry,
@@ -90,6 +101,7 @@ export async function handler(
               );
             return generateAvatar(key, bot);
           },
+          directory,
         );
       } catch (error) {
         console.error(

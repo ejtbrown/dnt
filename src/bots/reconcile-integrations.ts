@@ -1,5 +1,6 @@
 import type { Blobs, Store } from "../api/store.js";
-import type { Membership, Project } from "../shared/model.js";
+import type { Directory } from "../groups/model.js";
+import { projectSlackAccess } from "./slack-access.js";
 import {
   IntegrationError,
   type IntegrationSecrets,
@@ -8,6 +9,7 @@ import {
 import {
   avatarKey,
   integrationKey,
+  slackMessagingVersion,
   type BotIntegration,
 } from "./integrations.js";
 import { botKey, botRegistry, type Bot } from "./model.js";
@@ -26,21 +28,10 @@ export async function* enrolledBots(db: Store) {
 }
 
 async function desiredChannels(db: Store, bot: Bot) {
-  const channels = new Set<string>();
   const current = await db.get<Bot>(botRegistry, botKey(bot.id));
-  if (current?.value.status !== "ready") return channels;
-
-  for await (const { value: grant } of list<Membership>(
-    db,
-    `PRINCIPAL#iam:${bot.roleArn}`,
-    "PROJECT#",
-  )) {
-    const project = await db.get<Project>(`PROJECT#${grant.project}`, "META");
-    if (project && !project.value.deletedAt)
-      for (const channel of project.value.slackChannels ?? [])
-        channels.add(channel);
-  }
-  return channels;
+  return current?.value.status === "ready"
+    ? projectSlackAccess(db, current.value.roleArn)
+    : new Map<string, boolean>();
 }
 
 const inactive = (bot: Bot) =>
@@ -58,6 +49,7 @@ export async function reconcileIntegration(
   slack: SlackWorkspace | undefined,
   managerError: string | undefined,
   avatar?: () => Promise<string>,
+  directory?: Pick<Directory, "resolve">,
 ) {
   const sk = integrationKey(bot.id);
   let previous = await db.get<BotIntegration>(botRegistry, sk);
@@ -100,7 +92,11 @@ export async function reconcileIntegration(
       // A checkpoint with no app ID can recover from a failure after saving the credential.
       // An uncertain create without a recoverable ID requires operator review.
       let credential =
-        profile.creating || (profile.appId && !profile.userId && !inactive(bot))
+        profile.creating ||
+        (profile.appId &&
+          !inactive(bot) &&
+          (!profile.userId ||
+            profile.messagingVersion !== slackMessagingVersion))
           ? await secrets.readBot(bot.id)
           : undefined;
       if (credential && credential.teamId !== slack.teamId)
@@ -148,7 +144,12 @@ export async function reconcileIntegration(
             await save({ slack: undefined });
           throw error;
         }
-        profile = { ...profile, creating: undefined, appId: credential.appId };
+        profile = {
+          ...profile,
+          creating: undefined,
+          appId: credential.appId,
+          messagingVersion: slackMessagingVersion,
+        };
         try {
           await secrets.saveBot(bot.id, credential);
         } finally {
@@ -163,19 +164,30 @@ export async function reconcileIntegration(
         await save({ slack: profile });
       }
       let user = profile.userId;
-      if (!user) {
-        let token = credential?.botToken;
-        if (!token) {
-          token = await slack.install(id);
-          await secrets.saveBot(bot.id, {
-            ...credential,
+      const upgrading = profile.messagingVersion !== slackMessagingVersion;
+      if (upgrading) await slack.update(id, current.value);
+      if (!user || upgrading) {
+        if (!credential?.botToken || upgrading) {
+          const installation = await slack.install(id);
+          credential = {
             appId: id,
             teamId: slack.teamId,
-            botToken: token,
-          });
+            botToken: installation.botToken,
+            appToken: installation.appToken ?? credential?.appToken,
+          };
+          await secrets.saveBot(bot.id, credential);
         }
-        user = await slack.identify(token);
-        profile = { ...profile, userId: user };
+        const verifiedUser = await slack.identify(credential.botToken!);
+        if (user && user !== verifiedUser)
+          throw new IntegrationError(
+            "The Slack installation returned a different bot identity.",
+          );
+        user = verifiedUser;
+        profile = {
+          ...profile,
+          userId: user,
+          messagingVersion: slackMessagingVersion,
+        };
         await save({ slack: profile });
       }
 
@@ -206,7 +218,7 @@ export async function reconcileIntegration(
           );
         }
       }
-      for (const channel of desired) {
+      for (const channel of desired.keys()) {
         if (
           membership.has(channel) ||
           !(await desiredChannels(db, bot)).has(channel)
@@ -232,6 +244,40 @@ export async function reconcileIntegration(
           problem ??= description(
             error,
             "Slack channel invitation failed. DNT will retry.",
+          );
+        }
+      }
+      const bosses = [...current.value.bosses].sort();
+      if (
+        directory &&
+        (!profile.dm ||
+          profile.dm.checkedAt + 5 * 60_000 <= Date.now() ||
+          JSON.stringify(profile.dm.bosses) !== JSON.stringify(bosses))
+      ) {
+        try {
+          const token = (credential ?? (await secrets.readBot(bot.id)))
+            ?.botToken;
+          if (!token)
+            throw new IntegrationError(
+              "The Slack bot credential is unavailable for boss DMs.",
+            );
+          const users: Record<string, string> = {};
+          for (const principal of bosses) {
+            const account = await directory.resolve(principal);
+            if (!account?.enabled || !account.emailVerified || !account.email)
+              continue;
+            const slackUser = await slack.lookupBoss(token, account.email);
+            if (slackUser) users[principal] = slackUser;
+          }
+          profile = {
+            ...profile,
+            dm: { checkedAt: Date.now(), bosses, users },
+          };
+          await save({ slack: profile });
+        } catch (error) {
+          problem ??= description(
+            error,
+            "Slack boss identity lookup failed. DNT will retry.",
           );
         }
       }
