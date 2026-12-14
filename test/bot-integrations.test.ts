@@ -5,6 +5,7 @@ import { MemoryBlobs, MemoryStore } from "../src/api/store.js";
 import { Service } from "../src/api/service.js";
 import { MemoryDirectory } from "../src/groups/memory.js";
 import {
+  avatarPrompt,
   generateAvatar,
   IntegrationError,
   SlackClient,
@@ -256,6 +257,16 @@ test("the provider requests a cartoon PNG using the bot name and SOUL.md", async
     },
   );
   assert.equal(avatar, data);
+});
+
+test("a full-size SOUL.md fits the Images API prompt while retaining valid JSON", () => {
+  const soul = 'Astronaut 🛰️ "\n'.repeat(2000).slice(0, 32_000);
+  const result = avatarPrompt({ name: "Builder", soul });
+  assert.ok(result.length <= 32_000);
+  const reference = JSON.parse(result.split("\n\n").at(-1)!);
+  assert.equal(reference.name, "Builder");
+  assert.ok(reference["SOUL.md"].length < soul.length);
+  assert.ok(soul.startsWith(reference["SOUL.md"]));
 });
 
 test("Slack treats a missing manager and a missing target as different kick outcomes", async () => {
