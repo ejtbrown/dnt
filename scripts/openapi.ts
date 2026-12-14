@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { z } from "zod";
+import { botInput, botPatch, botGrantInput } from "../src/bots/model.js";
 import {
   docInput,
   commentInput,
@@ -98,7 +99,59 @@ const document = object({
   updatedBy: string,
   attribution: ref("Attribution"),
 });
+const bot = object({
+  id: { type: "string", format: "uuid" },
+  name: string,
+  soul: string,
+  bosses: { type: "array", items: string },
+  roleArn: string,
+  version,
+  status: { enum: ["provisioning", "ready", "deleting", "deleted"] },
+  createdAt: date,
+  updatedAt: date,
+});
+const botHostList = {
+  type: "array",
+  items: { enum: ["mac-dev", "linux-dev", "win11-dev"] },
+};
+Object.assign(bot.properties, {
+  profileArn: string,
+  error: string,
+  codexHosts: botHostList,
+});
 const schemas: Record<string, unknown> = {
+  Bot: bot,
+  BotRuntimeProfile: object({
+    id: { type: "string", format: "uuid" },
+    name: string,
+    soul: string,
+    bosses: { type: "array", items: string },
+    codexHosts: botHostList,
+    version,
+  }),
+  RunnerBotPage: object(
+    {
+      items: {
+        type: "array",
+        items: object({
+          id: { type: "string", format: "uuid" },
+          roleArn: string,
+          profileArn: string,
+          codexHosts: botHostList,
+          version,
+        }),
+      },
+      nextCursor: string,
+    },
+    ["items"],
+  ),
+  BotPage: object(
+    { items: { type: "array", items: ref("Bot") }, nextCursor: string },
+    ["items"],
+  ),
+  BotInput: z.toJSONSchema(botInput),
+  BotPatch: z.toJSONSchema(botPatch),
+  BotGrantInput: z.toJSONSchema(botGrantInput),
   Change: object(
     {
       eventId: string,
@@ -371,7 +424,10 @@ function route(
         "8–128 letters, numbers, dots, underscores or hyphens. Reuse the same key and body when retrying. Retained indefinitely; scoped to actor and request path.",
       ),
     );
-  if (options.version || operationId === "setMember")
+  if (
+    options.version ||
+    ["setMember", "setBotProjectGrant"].includes(operationId)
+  )
     parameters.push(
       header(
         "If-Match",
@@ -417,17 +473,23 @@ function route(
         schema: { type: "integer", minimum: 1, maximum: 999999999999 },
       })),
     );
-  if (operationId === "listProjectUsers")
+  if (["listProjectUsers", "listBotBossCandidates"].includes(operationId))
     parameters.push({
       name: "search",
       in: "query",
       description: "Email prefix, case-sensitive",
       schema: { type: "string", maxLength: 128 },
     });
-  if (["listProjectUsers", "listProjectGroupUsers"].includes(operationId)) {
+  if (
+    [
+      "listProjectUsers",
+      "listProjectGroupUsers",
+      "listBotBossCandidates",
+    ].includes(operationId)
+  ) {
     const limit = parameters.find((p: any) => p.name === "limit") as any;
     limit.schema.maximum = 60;
-    limit.schema.default = 60;
+    limit.schema.default = operationId === "listBotBossCandidates" ? 25 : 60;
   }
   if (operationId === "listProjects")
     parameters.push({
@@ -478,7 +540,12 @@ function route(
         }
       : {}),
   };
-  if (operationId === "setMember")
+  if (["deleteBot", "reconcileBot"].includes(operationId))
+    responses[200] = {
+      description: "Lifecycle already complete",
+      content: json(ref("Bot")),
+    };
+  if (["setMember", "setBotProjectGrant"].includes(operationId))
     responses[200] = {
       description: "Membership updated",
       content: json(ref("Membership")),
@@ -487,6 +554,14 @@ function route(
     operationId,
     summary,
     parameters,
+    ...(path.startsWith("/bots") || path.startsWith("/runner")
+      ? { "x-dnt-mcp": false }
+      : {}),
+    ...(path === "/bots/self" || path.startsWith("/runner")
+      ? { security: [{ sigv4: [] }] }
+      : path.startsWith("/bots")
+        ? { security: [{ cognito: [] }] }
+        : {}),
     ...(input
       ? { requestBody: { required: true, content: json(ref(input)) } }
       : {}),
@@ -827,6 +902,110 @@ route(
   "listProjectGroupUsers",
   "List actual users in a managed Cognito group; Administrator required",
   "DirectoryUserPage",
+  undefined,
+  { paginated: true },
+);
+route(
+  "/bots",
+  "get",
+  "listBots",
+  "List managed bots visible to the current human user",
+  "BotPage",
+  undefined,
+  { paginated: true },
+);
+route(
+  "/bots",
+  "post",
+  "createBot",
+  "Create a bot and queue its IAM enrollment",
+  "Bot",
+  "BotInput",
+  { status: 202 },
+);
+route(
+  "/bots/people",
+  "get",
+  "listBotBossCandidates",
+  "Find enabled human users by email prefix",
+  "DirectoryUserPage",
+  undefined,
+  { paginated: true },
+);
+route(
+  "/bots/self",
+  "get",
+  "getBotRuntimeProfile",
+  "Read the authenticated bot's current profile through the regional IAM agent API",
+  "BotRuntimeProfile",
+);
+route(
+  "/bots/{bot}",
+  "get",
+  "getBot",
+  "Read a bot profile and its IAM enrollment status",
+  "Bot",
+);
+route(
+  "/bots/{bot}",
+  "patch",
+  "updateBot",
+  "Update a bot profile using its current version",
+  "Bot",
+  "BotPatch",
+  { version: true },
+);
+route(
+  "/bots/{bot}",
+  "delete",
+  "deleteBot",
+  "Revoke bot access and queue AWS identity cleanup",
+  "Bot",
+  undefined,
+  { version: true, status: 202 },
+);
+route(
+  "/bots/{bot}/reconcile",
+  "post",
+  "reconcileBot",
+  "Retry an incomplete IAM enrollment or cleanup",
+  "Bot",
+  undefined,
+  { status: 202 },
+);
+route(
+  "/bots/{bot}/projects",
+  "get",
+  "listBotProjectGrants",
+  "List standing project grants for a bot",
+  "MembershipPage",
+  undefined,
+  { paginated: true },
+);
+route(
+  "/bots/{bot}/projects/{project}",
+  "post",
+  "setBotProjectGrant",
+  "Set a standing project grant as a DNT and project administrator",
+  "Membership",
+  "BotGrantInput",
+);
+route(
+  "/bots/{bot}/projects/{project}",
+  "delete",
+  "revokeBotProjectGrant",
+  "Revoke a standing project grant",
+  undefined,
+  undefined,
+  { version: true },
+);
+
+route(
+  "/runner/bots",
+  "get",
+  "listRunnerBots",
+  "List ready workload identities for the Skully controller",
+  "RunnerBotPage",
   undefined,
   { paginated: true },
 );

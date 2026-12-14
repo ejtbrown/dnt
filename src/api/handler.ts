@@ -1,3 +1,11 @@
+import {
+  botKey,
+  botRegistry,
+  botRoleArn,
+  managedBotSession,
+  runnerRoleArn,
+  type Bot,
+} from "../bots/model.js";
 import { CognitoDirectory } from "../groups/cognito.js";
 import { DynamoStore, S3Blobs } from "./aws-store.js";
 import { Service, HttpError } from "./service.js";
@@ -5,11 +13,14 @@ import { AccountNames } from "./names.js";
 import { authenticate } from "./auth.js";
 import { isPublicDocumentRequest } from "../shared/links.js";
 const names = new AccountNames(process.env.COGNITO_POOL_ID!);
+const db = new DynamoStore(process.env.TABLE_NAME!);
 const service = new Service(
-  new DynamoStore(process.env.TABLE_NAME!),
+  db,
   new S3Blobs(process.env.CONTENT_BUCKET!),
   new CognitoDirectory(process.env.COGNITO_POOL_ID!),
   process.env.PUBLIC_ORIGIN!,
+  process.env.BOT_ACCOUNT!,
+  process.env.BOT_ENROLLMENT_ENABLED === "true",
 );
 export async function handler(event: any) {
   const headers = {
@@ -18,6 +29,18 @@ export async function handler(event: any) {
     "x-content-type-options": "nosniff",
   };
   try {
+    const session =
+      event.rawPath?.startsWith("/agent/v1/") &&
+      managedBotSession(event.requestContext.authorizer?.iam?.userArn);
+    const bot =
+      session && (await db.get<Bot>(botRegistry, botKey(session.id)))?.value;
+    const managedRole =
+      bot &&
+      session &&
+      bot.status === "ready" &&
+      bot.roleArn === botRoleArn(session.account, session.id)
+        ? bot.roleArn
+        : undefined;
     const principal = isPublicDocumentRequest(
       event.requestContext.http.method,
       event.rawPath,
@@ -26,7 +49,16 @@ export async function handler(event: any) {
       : authenticate(event, {
           issuer: process.env.COGNITO_ISSUER!,
           clientId: process.env.COGNITO_CLIENT_ID!,
-          agentRoles: JSON.parse(process.env.AGENT_ROLES ?? "[]"),
+          agentRoles: session
+            ? managedRole
+              ? [managedRole]
+              : []
+            : [
+                ...JSON.parse(process.env.AGENT_ROLES ?? "[]"),
+                ...(process.env.BOT_ENROLLMENT_ENABLED === "true"
+                  ? [runnerRoleArn(process.env.BOT_ACCOUNT!)]
+                  : []),
+              ],
         });
     const raw = event.isBase64Encoded
       ? Buffer.from(event.body ?? "", "base64").toString("utf8")
@@ -49,10 +81,12 @@ export async function handler(event: any) {
       userName: ["POST", "PATCH", "DELETE"].includes(
         event.requestContext.http.method,
       )
-        ? await names.resolve(
-            principal,
-            event.requestContext.authorizer?.jwt?.claims?.username,
-          )
+        ? bot
+          ? bot.name
+          : await names.resolve(
+              principal,
+              event.requestContext.authorizer?.jwt?.claims?.username,
+            )
         : undefined,
       body,
     });

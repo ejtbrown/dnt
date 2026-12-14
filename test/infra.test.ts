@@ -285,7 +285,7 @@ test("MCP routes forward uncached requests and OAuth state is retained with TTL"
   );
 });
 
-test("Cognito reconciliation is durable, serial, filtered, and isolated from HTTP write privileges", () => {
+test("Identity reconciliation is durable, serial, filtered, and isolated from HTTP write privileges", () => {
   dataTemplate.hasResourceProperties("AWS::DynamoDB::Table", {
     StreamSpecification: { StreamViewType: "NEW_IMAGE" },
   });
@@ -312,6 +312,17 @@ test("Cognito reconciliation is durable, serial, filtered, and isolated from HTT
             },
           }),
         },
+        {
+          Pattern: JSON.stringify({
+            eventName: ["INSERT", "MODIFY"],
+            dynamodb: {
+              NewImage: {
+                pk: { S: ["BOTS"] },
+                sk: { S: [{ prefix: "BOT_SYNC#" }] },
+              },
+            },
+          }),
+        },
       ],
     },
     DestinationConfig: { OnFailure: { Destination: Match.anyValue() } },
@@ -326,6 +337,11 @@ test("Cognito reconciliation is durable, serial, filtered, and isolated from HTT
     );
     assert.equal(
       actions.includes("cognito-idp:DeleteGroup"),
+      prefix === "GroupWorker",
+    );
+    assert.equal(actions.includes("iam:CreateRole"), prefix === "GroupWorker");
+    assert.equal(
+      actions.includes("rolesanywhere:DeleteProfile"),
       prefix === "GroupWorker",
     );
   }

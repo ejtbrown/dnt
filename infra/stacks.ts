@@ -29,6 +29,8 @@ import * as route53 from "aws-cdk-lib/aws-route53";
 import * as targets from "aws-cdk-lib/aws-route53-targets";
 import * as acm from "aws-cdk-lib/aws-certificatemanager";
 import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
+import { botRegistry } from "../src/bots/model.js";
+import { botEnrollmentPolicies } from "./bots.js";
 import type { Config } from "./config.js";
 
 export class DataStack extends Stack {
@@ -125,6 +127,8 @@ export class AppStack extends Stack {
         COGNITO_CLIENT_ID: clientId.valueAsString,
         COGNITO_POOL_ID: poolId.valueAsString,
         AGENT_ROLES: JSON.stringify(config.agentRoles),
+        BOT_ACCOUNT: config.account,
+        BOT_ENROLLMENT_ENABLED: String(!!config.botTrustAnchorArn),
       },
     });
     fn.addToRolePolicy(
@@ -264,6 +268,15 @@ export class AppStack extends Stack {
               },
             },
           }),
+          lambda.FilterCriteria.filter({
+            eventName: ["INSERT", "MODIFY"],
+            dynamodb: {
+              NewImage: {
+                pk: { S: [botRegistry] },
+                sk: { S: [{ prefix: "BOT_SYNC#" }] },
+              },
+            },
+          }),
         ],
       }),
     );
@@ -282,6 +295,27 @@ export class AppStack extends Stack {
       apiName: "dnt",
       createDefaultStage: true,
     });
+    const botAccess = new iam.ManagedPolicy(this, "BotAccessPolicy", {
+      managedPolicyName: "dnt-bot-access",
+      statements: [
+        new iam.PolicyStatement({
+          actions: ["execute-api:Invoke"],
+          resources: [
+            `arn:aws:execute-api:${config.region}:${config.account}:${api.apiId}/*/*/agent/v1/*`,
+          ],
+        }),
+      ],
+    });
+    groupWorker.addEnvironment(
+      "BOT_TRUST_ANCHOR",
+      config.botTrustAnchorArn ?? "",
+    );
+    groupWorker.addEnvironment("BOT_ACCESS_POLICY", botAccess.managedPolicyArn);
+    for (const policy of botEnrollmentPolicies(
+      config,
+      botAccess.managedPolicyArn,
+    ))
+      groupWorker.addToRolePolicy(policy);
     const integration = new HttpLambdaIntegration("Service", fn);
     api.addRoutes({
       path: "/api/v1/{proxy+}",

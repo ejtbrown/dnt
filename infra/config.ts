@@ -1,29 +1,47 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-export const configSchema = z.object({
-  account: z.string().regex(/^\d{12}$/),
-  region: z.string().regex(/^[a-z]{2}-[a-z]+-\d$/),
-  domain: z.string().regex(/^[a-z0-9.-]+$/),
-  zoneName: z.string(),
-  hostedZoneId: z.string().regex(/^Z[A-Z0-9]+$/),
-  repository: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
-  repositoryOwnerId: z.string().regex(/^\d+$/),
-  repositoryId: z.string().regex(/^\d+$/),
-  runnerActorIds: z.array(z.string().regex(/^\d+$/)).min(1),
-  connectionArn: z
-    .string()
-    .regex(
-      /^arn:aws:code(connections|star-connections):[a-z0-9-]+:\d{12}:connection\/[a-f0-9-]+$/,
+export const configSchema = z
+  .object({
+    account: z.string().regex(/^\d{12}$/),
+    region: z.string().regex(/^[a-z]{2}-[a-z]+-\d$/),
+    domain: z.string().regex(/^[a-z0-9.-]+$/),
+    zoneName: z.string(),
+    hostedZoneId: z.string().regex(/^Z[A-Z0-9]+$/),
+    repository: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+    repositoryOwnerId: z.string().regex(/^\d+$/),
+    repositoryId: z.string().regex(/^\d+$/),
+    runnerActorIds: z.array(z.string().regex(/^\d+$/)).min(1),
+    connectionArn: z
+      .string()
+      .regex(
+        /^arn:aws:code(connections|star-connections):[a-z0-9-]+:\d{12}:connection\/[a-f0-9-]+$/,
+      ),
+    cognitoPoolId: z.string(),
+    cognitoClientId: z.string(),
+    mcpCognitoClientId: z.string(),
+    mcpClientMetadataUrls: z.array(z.url().startsWith("https://")).min(1),
+    authDomain: z.url().startsWith("https://"),
+    botTrustAnchorArn: z
+      .string()
+      .regex(
+        /^arn:aws:rolesanywhere:[a-z0-9-]+:\d{12}:trust-anchor\/[a-f0-9-]{36}$/,
+      )
+      .optional(),
+    agentRoles: z.array(
+      z.string().regex(/^arn:aws:iam::\d{12}:role\/[\w+=,.@/-]+$/),
     ),
-  cognitoPoolId: z.string(),
-  cognitoClientId: z.string(),
-  mcpCognitoClientId: z.string(),
-  mcpClientMetadataUrls: z.array(z.url().startsWith("https://")).min(1),
-  authDomain: z.url().startsWith("https://"),
-  agentRoles: z.array(
-    z.string().regex(/^arn:aws:iam::\d{12}:role\/[\w+=,.@/-]+$/),
-  ),
-});
+  })
+  .refine(
+    (config) =>
+      !config.botTrustAnchorArn ||
+      config.botTrustAnchorArn.startsWith(
+        `arn:aws:rolesanywhere:${config.region}:${config.account}:`,
+      ),
+    {
+      path: ["botTrustAnchorArn"],
+      message: "Use a trust anchor in the DNT account and region",
+    },
+  );
 export type Config = z.infer<typeof configSchema>;
 export function loadConfig(): Config {
   return configSchema.parse(
