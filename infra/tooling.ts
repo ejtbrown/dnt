@@ -3,6 +3,11 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import * as codebuild from "aws-cdk-lib/aws-codebuild";
 import * as logs from "aws-cdk-lib/aws-logs";
 import { Construct } from "constructs";
+import {
+  openAISecret,
+  slackBotSecretPrefix,
+  slackManagerSecret,
+} from "../src/bots/integrations.js";
 import { botEnrollmentPolicies } from "./bots.js";
 import { deploymentOidcSubject, type Config } from "./config.js";
 export const qualifier = "dntkit001";
@@ -110,6 +115,38 @@ export class ToolingStack extends Stack {
         resources: [arn("sqs", config.region, "dnt-app-*")],
       }),
     );
+    runtimeBoundary.addStatements(
+      new iam.PolicyStatement({
+        actions: ["secretsmanager:GetSecretValue"],
+        resources: [
+          arn("secretsmanager", config.region, `secret:${openAISecret}-??????`),
+          arn(
+            "secretsmanager",
+            config.region,
+            `secret:${slackManagerSecret}-??????`,
+          ),
+          arn(
+            "secretsmanager",
+            config.region,
+            `secret:${slackBotSecretPrefix}*`,
+          ),
+        ],
+      }),
+      new iam.PolicyStatement({
+        actions: [
+          "secretsmanager:CreateSecret",
+          "secretsmanager:PutSecretValue",
+          "secretsmanager:DeleteSecret",
+        ],
+        resources: [
+          arn(
+            "secretsmanager",
+            config.region,
+            `secret:${slackBotSecretPrefix}*`,
+          ),
+        ],
+      }),
+    );
     const execution = new iam.ManagedPolicy(this, "ExecutionPolicy", {
       managedPolicyName: "dnt-cloudformation",
     });
@@ -157,6 +194,21 @@ export class ToolingStack extends Stack {
       ),
     );
     allow(["sqs:*"], [arn("sqs", config.region, "dnt-app-*")]);
+    allow(
+      [
+        "events:PutRule",
+        "events:DescribeRule",
+        "events:DeleteRule",
+        "events:PutTargets",
+        "events:RemoveTargets",
+        "events:ListTargetsByRule",
+        "events:TagResource",
+        "events:UntagResource",
+        "events:ListTagsForResource",
+      ],
+      [arn("events", config.region, "rule/dnt-app-bot-integrations")],
+    );
+
     allow(
       [
         "sns:CreateTopic",

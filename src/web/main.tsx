@@ -1,4 +1,4 @@
-import { BotsPage } from "./bots.js";
+import { BotsPage, ProjectSlackChannels } from "./bots.js";
 import {
   DocumentVersions,
   currentDocumentTree,
@@ -1415,6 +1415,7 @@ function App({
                         : undefined
                     }
                   />
+                  {me?.isDntAdmin && <ProjectSlackChannels key={slug} project={slug} />}
                   <div className="member-list">
                     {members.map((member) => (
                       <div key={member.principal}>

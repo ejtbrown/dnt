@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import type { IntegrationStatus } from "../bots/integrations.js";
 import { codexHosts, type Bot, type BotInput } from "../bots/model.js";
 import type { Membership, Project, Role } from "../shared/model.js";
 import { all, api } from "./api.js";
@@ -123,7 +124,7 @@ export function BotsPage({
         )}
         {active && (
           <div className="bot-detail">
-            <h2>{active.name}</h2>
+            <BotIntegrations key={active.id} bot={active} />
             <p role="status">{statusLabels[active.status]}</p>
             {active.error && <p role="alert">{active.error}</p>}
             <p className="bot-role">
@@ -190,7 +191,7 @@ export function BotsPage({
                   onClick={() => {
                     if (
                       window.confirm(
-                        `Delete ${active.name} and remove its IAM role?`,
+                        `Delete ${active.name} and remove its IAM role and Slack app?`,
                       )
                     )
                       void run(async () => {
@@ -211,6 +212,162 @@ export function BotsPage({
         )}
       </div>
     </section>
+  );
+}
+
+function BotIntegrations({ bot }: { bot: Bot }) {
+  const [status, setStatus] = useState<IntegrationStatus>();
+  const [image, setImage] = useState<string>();
+  const [failure, setFailure] = useState("");
+  const inactive = bot.status === "deleting" || bot.status === "deleted";
+  useEffect(() => {
+    let cancelled = false;
+    let loaded = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      try {
+        const result = await api<IntegrationStatus>(
+          `/bots/${bot.id}/integrations`,
+        );
+        if (cancelled) return;
+        setStatus(result);
+        if (!inactive && result.avatar === "ready" && !loaded) {
+          const data = await api<{ image: string }>(`/bots/${bot.id}/avatar`);
+          if (cancelled) return;
+          setImage(data.image);
+          loaded = true;
+        }
+        setFailure("");
+      } catch (error) {
+        if (!cancelled) setFailure((error as Error).message);
+      } finally {
+        if (!cancelled) timer = setTimeout(load, 10_000);
+      }
+    }
+    void load();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [bot.id, inactive]);
+
+  return (
+    <>
+      <div className="bot-heading">
+        {image && !inactive && (
+          <img
+            className="bot-avatar"
+            src={`data:image/png;base64,${image}`}
+            alt=""
+          />
+        )}
+        <h2>{bot.name}</h2>
+      </div>
+      {!inactive && status?.avatar === "pending" && (
+        <p className="muted">Generating avatar…</p>
+      )}
+      {!inactive && status?.avatarError && (
+        <p role="alert">{status.avatarError}</p>
+      )}
+      {status && (
+        <p className="muted">
+          {status.slack === "ready"
+            ? `Slack connected · ${status.slackChannels.length} project channels`
+            : status.slack === "removed"
+              ? "Slack access removed"
+              : (status.slackError ?? "Slack enrollment pending")}
+        </p>
+      )}
+      {failure && <p role="alert">{failure}</p>}
+    </>
+  );
+}
+
+export function ProjectSlackChannels({ project }: { project: string }) {
+  const [version, setVersion] = useState<number>();
+  const [channels, setChannels] = useState("");
+  const [saved, setSaved] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const path = `/projects/${project}/slack-channels`;
+  type Settings = { channels: string[]; version: number };
+  useEffect(() => {
+    let cancelled = false;
+    void api<Settings>(path)
+      .then((result) => {
+        if (cancelled) return;
+        setChannels(result.channels.join("\n"));
+        setSaved(result.channels.join("\n"));
+        setVersion(result.version);
+        setError("");
+      })
+      .catch((error: Error) => {
+        if (!cancelled) setError(error.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [path, revision]);
+  return (
+    <form
+      className="bot-form project-slack-channels"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        setBusy(true);
+        setError("");
+        try {
+          const result = await api<Settings>(
+            path,
+            "PATCH",
+            {
+              channels: channels
+                .trim()
+                .split(/[\s,]+/)
+                .filter(Boolean),
+            },
+            version,
+          );
+          setVersion(result.version);
+          setChannels(result.channels.join("\n"));
+          setSaved(result.channels.join("\n"));
+        } catch (error) {
+          setError((error as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <h3>Slack project channels</h3>
+      <label>
+        Channel IDs
+        <textarea
+          rows={3}
+          value={channels}
+          onChange={(event) => setChannels(event.target.value)}
+          placeholder="One Slack channel ID per line"
+          disabled={busy || version === undefined}
+        />
+      </label>
+      {error && <p role="alert">{error}</p>}
+      <div className="form-actions">
+        {error && (
+          <button
+            className="quiet"
+            type="button"
+            onClick={() => setRevision(revision + 1)}
+          >
+            Reload Slack channels
+          </button>
+        )}
+        <button
+          className="secondary"
+          disabled={busy || version === undefined || channels === saved}
+        >
+          Save Slack channels
+        </button>
+      </div>
+    </form>
   );
 }
 

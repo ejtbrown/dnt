@@ -1878,6 +1878,23 @@ dialog.work-item-dialog .dialog-title {
   margin: 0;
   padding: 12px;
 }
+.bot-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.bot-avatar {
+  width: 4rem;
+  height: 4rem;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.project-slack-channels {
+  margin-block: 1rem;
+}
+
 .bot-projects {
   margin-top: 24px;
   border-top: 1px solid var(--line);

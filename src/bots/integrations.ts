@@ -1,0 +1,64 @@
+import { z } from "zod";
+
+export const integrationKey = (id: string) => `BOT_INTEGRATION#${id}`;
+export const avatarKey = (id: string) => `bot-avatars/${id}.png.base64`;
+export const openAISecret = "dnt/openclaw/openai";
+export const slackManagerSecret = "dnt/slack/manager";
+export const slackBotSecretPrefix = "dnt/slack/bots/";
+export const slackChannel = z.string().regex(/^[CG][A-Z0-9]{8,31}$/);
+export const slackChannelsInput = z.strictObject({
+  channels: z
+    .array(slackChannel)
+    .max(20)
+    .refine((channels) => new Set(channels).size === channels.length, {
+      message: "Enter each Slack channel only once",
+    }),
+});
+
+export interface BotIntegration {
+  avatarReady?: boolean;
+  avatarError?: string;
+  avatarRetryAt?: number;
+  slack?: {
+    teamId: string;
+    creating?: boolean;
+    appId?: string;
+    iconSet?: boolean;
+    userId?: string;
+    // Record an invitation before sending it so a lost response can still be revoked.
+    channels: string[];
+    inviting?: string[];
+  };
+  slackError?: string;
+}
+
+export interface IntegrationStatus {
+  avatar: "pending" | "ready" | "error";
+  avatarError?: string;
+  slack: "pending" | "ready" | "error" | "removed";
+  slackError?: string;
+  slackChannels: string[];
+}
+
+export function integrationStatus(
+  state: BotIntegration,
+  deleting: boolean,
+): IntegrationStatus {
+  return {
+    avatar: state.avatarReady
+      ? "ready"
+      : state.avatarError
+        ? "error"
+        : "pending",
+    avatarError: state.avatarError,
+    slack: state.slackError
+      ? "error"
+      : deleting && !state.slack
+        ? "removed"
+        : !deleting && state.slack?.userId && !state.slack.inviting?.length
+          ? "ready"
+          : "pending",
+    slackError: state.slackError,
+    slackChannels: state.slack?.channels ?? [],
+  };
+}
