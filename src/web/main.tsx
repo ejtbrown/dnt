@@ -1,3 +1,4 @@
+import { ProjectRepos } from "./repos.js";
 import { BotsPage, ProjectSlackChannels } from "./bots.js";
 import {
   DocumentVersions,
@@ -33,6 +34,7 @@ import {
   Layers,
   AlertCircle,
   Code2,
+  GitBranch,
   ArrowLeft,
   Link as LinkIcon,
   Trash2,
@@ -71,7 +73,7 @@ import {
 } from "./api.js";
 import "./style.css";
 
-type Tab = "Board" | "Planning" | "Documentation" | "Members" | "Activity";
+type Tab = "Board" | "Planning" | "Documentation" | "Repos" | "Members" | "Activity";
 const stateClass = (state: string) => state.toLowerCase().replaceAll(" ", "-");
 const shortDate = (date: string) =>
   new Date(date).toLocaleDateString(undefined, {
@@ -702,6 +704,7 @@ function App({
               "Board",
               "Planning",
               "Documentation",
+              "Repos",
               ...(role === "Administrator" ? ["Members", "Activity"] : []),
             ] as Tab[]
           ).map((t) => {
@@ -709,6 +712,7 @@ function App({
               Board: LayoutGrid,
               Planning: ListTree,
               Documentation: BookOpen,
+              Repos: GitBranch,
               Members: Users,
               Activity: History,
             }[t];
@@ -822,8 +826,8 @@ function App({
               <div className="page-heading">
                 <div>
                   <div className="eyebrow">
-                    {project.slug} /{" "}
-                    {tab === "Board"
+                    {project.slug}{tab !== "Repos" && " / "}
+                    {tab === "Repos" ? null : tab === "Board"
                       ? "MAKE PROGRESS"
                       : tab === "Documentation"
                         ? "SHARED KNOWLEDGE"
@@ -834,7 +838,7 @@ function App({
                             : "PROJECT ACCESS"}
                   </div>
                   <h1>
-                    {tab === "Board"
+                    {tab === "Repos" ? "Repositories" : tab === "Board"
                       ? "Work board"
                       : tab === "Planning"
                         ? "From idea to action"
@@ -844,7 +848,7 @@ function App({
                             ? "Project activity"
                             : "Project members"}
                   </h1>
-                  <p>
+                  {tab !== "Repos" && <p>
                     {tab === "Board"
                       ? "A clear view of what’s next, what’s moving, and what needs you."
                       : tab === "Planning"
@@ -854,9 +858,9 @@ function App({
                           : tab === "Activity"
                             ? "Who changed what, including work done through agents."
                             : "The right people and agents, with the right access."}
-                  </p>
+                  </p>}
                 </div>
-                {tab !== "Activity" && canWrite && (
+                {tab !== "Activity" && tab !== "Repos" && canWrite && (
                   <button
                     className="primary"
                     disabled={busy || loading}
@@ -1389,6 +1393,8 @@ function App({
                 </>
               ) : tab === "Activity" ? (
                 <ProjectActivity key={slug} project={slug} />
+              ) : tab === "Repos" ? (
+                <ProjectRepos key={slug} project={slug} canManage={role === "Administrator" && !!me?.isDntAdmin} />
               ) : (
                 <>
                   <div className="member-info">

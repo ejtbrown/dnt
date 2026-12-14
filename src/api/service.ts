@@ -27,6 +27,18 @@ import {
   type ChangeEvent,
   type ChangeCoverage,
 } from "./changes.js";
+import {
+  repoId,
+  repoInput,
+  repoKey,
+  repoOwnerKeys,
+  repoOwners,
+  repoPatch,
+  repoPrefix,
+  repositoryName,
+  type ProjectRepo,
+  type RepoOwner,
+} from "../shared/repos.js";
 import { compareText } from "../shared/diff.js";
 import {
   parseDocumentReference,
@@ -891,6 +903,140 @@ export class Service {
     if (users.some((user) => !user?.enabled))
       throw new HttpError(400, "Choose enabled human DNT users as bot bosses");
   }
+  private async projectRepos(
+    req: Request,
+    project: Row<Project>,
+    membership: Row<Membership>,
+    id?: string,
+  ): Promise<Response> {
+    const { method } = req;
+    if (method === "GET" && !id)
+      return {
+        status: 200,
+        body: await this.page<ProjectRepo>(project.pk, repoPrefix, req),
+      };
+
+    if (id && !repoId.safeParse(id).success)
+      throw new HttpError(404, "Repository not found");
+    if (method === "GET" && id) {
+      const repo = need(
+        await this.db.get<ProjectRepo>(project.pk, repoKey(id)),
+        "Repository not found",
+      );
+      return {
+        status: 200,
+        body: repo.value,
+        headers: { etag: `"${repo.version}"` },
+      };
+    }
+    if (
+      (!id && method !== "POST") ||
+      (id && !["PATCH", "DELETE"].includes(method))
+    )
+      throw new HttpError(405, "Method not allowed");
+
+    this.requireRole(membership, "Administrator");
+    if (!(await this.isDntAdmin(req.principal)))
+      throw new HttpError(
+        403,
+        "Only DNT administrators can manage repository ownership",
+      );
+
+    return this.mutate(req, membership, project, async () => {
+      const previous = id
+        ? need(
+            await this.db.get<ProjectRepo>(project.pk, repoKey(id)),
+            "Repository not found",
+          )
+        : undefined;
+      if (previous) this.expected(req, previous);
+      const projectSlug = project.value.slug;
+      const before = previous?.value;
+      const repoId = id ?? randomUUID();
+      const time = now();
+      const version = (previous?.version ?? 0) + 1;
+      let after: ProjectRepo | undefined;
+      if (method !== "DELETE") {
+        const input = before
+          ? repoPatch.parse(req.body)
+          : repoInput.parse(req.body);
+        const repository = input.repository
+          ? repositoryName(input.repository)
+          : before!.repository;
+        after = {
+          id: repoId,
+          repository,
+          url: `https://github.com/${repository}`,
+          defaultBranch: input.defaultBranch ?? before?.defaultBranch ?? "main",
+          githubRepositoryId:
+            input.githubRepositoryId === null
+              ? undefined
+              : (input.githubRepositoryId ?? before?.githubRepositoryId),
+          version,
+          createdAt: before?.createdAt ?? time,
+          updatedAt: time,
+        };
+      }
+      const writes: Write[] = [];
+      if (after) {
+        for (const key of repoOwnerKeys(after)) {
+          const claim = await this.db.get<RepoOwner>(repoOwners, key);
+          if (claim?.value.project === projectSlug && claim.value.id === repoId)
+            continue;
+          if (claim) {
+            const owner = await this.db.get<Project>(
+              projectKey(claim.value.project),
+              "META",
+            );
+            if (owner && !owner.value.deletedAt)
+              throw new HttpError(
+                409,
+                "This GitHub repository already belongs to a DNT project",
+              );
+          }
+          writes.push({
+            row: {
+              pk: repoOwners,
+              sk: key,
+              version: (claim?.version ?? 0) + 1,
+              value: { project: projectSlug, id: repoId },
+            },
+            expected: claim?.version ?? null,
+          });
+        }
+      }
+      const retained = new Set(after ? repoOwnerKeys(after) : []);
+      for (const key of before ? repoOwnerKeys(before) : []) {
+        if (retained.has(key)) continue;
+        const claim = await this.db.get<RepoOwner>(repoOwners, key);
+        if (claim?.value.project === projectSlug && claim.value.id === repoId)
+          writes.push({ row: claim, expected: claim.version, remove: true });
+      }
+      writes.push(
+        after
+          ? {
+              row: row(project.pk, repoKey(repoId), after),
+              expected: previous?.version ?? null,
+            }
+          : { row: previous!, expected: previous!.version, remove: true },
+      );
+      return {
+        response: after
+          ? {
+              status: previous ? 200 : 201,
+              body: after,
+              headers: { etag: `"${version}"` },
+            }
+          : { status: 204, body: null },
+        writes,
+        action: `repository.${after ? (previous ? "updated" : "added") : "removed"}`,
+        target: repoId,
+        before,
+        after,
+      };
+    });
+  }
+
   async dispatch(req: Request): Promise<Response> {
     let path: string[];
     try {
@@ -1178,6 +1324,8 @@ export class Service {
         body: project.value,
         headers: { etag: `"${project.version}"` },
       };
+    if (child === "repos" && path.length <= 4)
+      return this.projectRepos(req, project, membership, id);
     if (child === "slack-channels" && path.length === 3) {
       this.requireRole(membership, "Administrator");
       if (!(await this.isDntAdmin(req.principal)))

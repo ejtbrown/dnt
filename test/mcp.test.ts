@@ -172,6 +172,33 @@ test("MCP exposes the full project, hierarchy, workflow, assignment, docs/histor
       1,
     );
     assert.equal((await call("get_project", { project: "ROOT" })).name, "Root");
+    const repo = await call("add_project_repo", {
+      project: "ROOT",
+      input: { repository: "example/app" },
+      idempotencyKey: randomUUID(),
+    });
+    assert.equal(
+      (await call("list_project_repos", { project: "ROOT" })).items[0].id,
+      repo.id,
+    );
+    assert.equal(
+      (await call("get_project_repo", { project: "ROOT", repo: repo.id }))
+        .defaultBranch,
+      "main",
+    );
+    const editedRepo = await call("update_project_repo", {
+      project: "ROOT",
+      repo: repo.id,
+      patch: { defaultBranch: "dev" },
+      expectedVersion: repo.version,
+    });
+    assert.equal(editedRepo.defaultBranch, "dev");
+    await call("remove_project_repo", {
+      project: "ROOT",
+      repo: repo.id,
+      expectedVersion: editedRepo.version,
+    });
+
     const initiative = await call("create_work_item", {
       project: "ROOT",
       input: { kind: "Initiative", title: "Launch" },

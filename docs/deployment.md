@@ -147,3 +147,16 @@ If Slack reports that app creation needs review, use the DNT bot UUID in the Sla
 Skully connects each bot to Slack with its own Socket Mode credentials. A bot handles @mentions in its DNT-authorized channels and follow-ups in threads it starts. Its DM allowlist uses Slack members whose email matches a verified DNT boss email in the same workspace. A boss without a matching active Slack account stays outside the DM allowlist.
 
 In **Members → Slack project channels**, an administrator can enable replies to general conversation. This starts disabled. When two of a bot’s projects share a channel, both project settings must allow general conversation for the bot to reply to unmentioned posts there.
+
+### Project repositories
+
+Use **Repos** inside a project to register the GitHub repositories it owns.
+Project members can view the registry. A DNT administrator who also administers
+the project can add, edit, or remove registrations. A repository belongs to one
+active project. Removing a registration removes the relationship from DNT and
+Skully while retaining the repository on GitHub.
+
+Skully uses the repository name and branch from DNT. Use the GitHub repository
+ID when connecting a private repository to an installed GitHub App. The app
+credential stays in Skully's repository-level credential configuration. The
+project registry carries repository metadata and never carries keys or tokens.

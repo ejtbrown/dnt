@@ -1904,3 +1904,45 @@ dialog.work-item-dialog .dialog-title {
     grid-template-columns: 1fr;
   }
 }
+
+.repository-list {
+  list-style: none;
+  padding: 0;
+  margin: 1rem 0;
+}
+
+.repository-list li {
+  border-bottom: 1px solid var(--line);
+  padding: .9rem 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem 1rem;
+}
+
+.repository-link, .repository-branch, .repository-actions {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+}
+
+.repository-link {
+  width: fit-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.repository-branch {
+  margin-top: .35rem;
+}
+
+.repository-form {
+  max-width: 42rem;
+  display: grid;
+  gap: .8rem;
+}
+
+.repository-form h2 {
+  margin: 0;
+}

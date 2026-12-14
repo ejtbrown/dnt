@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { repoId, repoInput, repoPatch } from "../shared/repos.js";
 import { Service, type Response } from "../api/service.js";
 import {
   docInput,
@@ -240,6 +241,55 @@ export const operations: Operation[] = [
       "Use this to read a project's details. Project membership is required.",
     schema: z.object({ project }).strict(),
     path: projectPath,
+  },
+  {
+    name: "list_project_repos",
+    operationId: "listProjectRepos",
+    method: "GET",
+    description:
+      "List the GitHub repositories owned by this project. Use this registry to resolve which repositories belong to a project.",
+    schema: z.object({ project, ...pagination }).strict(),
+    path: (a) => `${projectPath(a)}/repos`,
+  },
+  {
+    name: "get_project_repo",
+    operationId: "getProjectRepo",
+    method: "GET",
+    description:
+      "Get a repository registration and its current version. Use list_project_repos for the registration UUID.",
+    schema: z.object({ project, repo: repoId }).strict(),
+    path: (a) => `${projectPath(a)}/repos/${e(a.repo)}`,
+  },
+  {
+    name: "add_project_repo",
+    operationId: "addProjectRepo",
+    method: "POST",
+    description:
+      "Register a GitHub repository to this project. Requires DNT and project Administrator access. An active repository can belong to one project.",
+    schema: z.object({ project, input: repoInput, idempotencyKey }).strict(),
+    path: (a) => `${projectPath(a)}/repos`,
+    body: (a) => a.input,
+  },
+  {
+    name: "update_project_repo",
+    operationId: "updateProjectRepo",
+    method: "PATCH",
+    description:
+      "Update an existing GitHub repository registration. Requires DNT and project Administrator access and the registration version.",
+    schema: z
+      .object({ project, repo: repoId, patch: repoPatch, expectedVersion })
+      .strict(),
+    path: (a) => `${projectPath(a)}/repos/${e(a.repo)}`,
+    body: (a) => a.patch,
+  },
+  {
+    name: "remove_project_repo",
+    operationId: "removeProjectRepo",
+    method: "DELETE",
+    description:
+      "Remove repository ownership from the project registry. Requires DNT and project Administrator access and the registration version.",
+    schema: z.object({ project, repo: repoId, expectedVersion }).strict(),
+    path: (a) => `${projectPath(a)}/repos/${e(a.repo)}`,
   },
   {
     name: "list_work_items",
