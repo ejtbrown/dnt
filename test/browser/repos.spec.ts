@@ -32,7 +32,9 @@ test("a DNT administrator registers and edits a repository from the project Repo
       body: res.status === 204 ? undefined : JSON.stringify(res.body),
     });
   });
+  await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto("/");
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeInViewport();
   await page.getByRole("button", { name: "Repos", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Repositories", exact: true }),

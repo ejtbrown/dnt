@@ -303,7 +303,14 @@ p {
 .nav-item:hover {
   background: var(--hover);
 }
+@media (min-width: 721px) {
+  .sidebar > nav {
+    min-height: 0;
+    overflow-y: auto;
+  }
+}
 .sidebar-bottom {
+  flex-shrink: 0;
   margin-top: auto;
 }
 .connection {
