@@ -1,0 +1,278 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { MemoryBlobs, MemoryStore } from "../src/api/store.js";
+import { Service } from "../src/api/service.js";
+import { MemoryDirectory } from "../src/groups/memory.js";
+import {
+  generateAvatar,
+  IntegrationError,
+  SlackClient,
+  type SlackWorkspace,
+} from "../src/bots/integration-clients.js";
+import {
+  integrationKey,
+  type BotIntegration,
+} from "../src/bots/integrations.js";
+import { botRegistry, type Bot } from "../src/bots/model.js";
+import { reconcileIntegration } from "../src/bots/reconcile-integrations.js";
+import { synchronizeBot } from "../src/bots/sync.js";
+
+const admin = "cognito:local-developer";
+const boss = "cognito:teammate";
+const channel = "C0123456789";
+const slackUser = "U8765432101";
+
+test("Slack follows native DNT grant, revoke, project deletion and bot deletion", async () => {
+  const db = new MemoryStore();
+  const blobs = new MemoryBlobs();
+  const service = new Service(db, blobs, new MemoryDirectory(false, [admin]));
+  const call = (
+    method: string,
+    path: string,
+    body?: unknown,
+    version?: number,
+    principal = admin,
+  ) =>
+    service.handle({
+      method,
+      path: "/api/v1" + path,
+      body,
+      principal,
+      headers: {
+        "idempotency-key": randomUUID(),
+        ...(version === undefined ? {} : { "if-match": `"${version}"` }),
+      },
+    });
+  const bot = (
+    await call("POST", "/bots", {
+      name: "Builder",
+      soul: "An adventurous astronaut.",
+      bosses: [boss],
+    })
+  ).body as Bot;
+  await synchronizeBot(
+    db,
+    { provision: async () => "profile", remove: async () => {} },
+    bot.id,
+  );
+  const ready = (await call("GET", `/bots/${bot.id}`)).body as Bot;
+
+  for (const slug of ["FIRST", "SECOND"]) {
+    assert.equal(
+      (await call("POST", "/projects", { slug, name: slug })).status,
+      201,
+    );
+    assert.equal(
+      (
+        await call(
+          "PATCH",
+          `/projects/${slug}/slack-channels`,
+          { channels: [channel] },
+          1,
+        )
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await call("POST", `/projects/${slug}/members`, {
+          principal: `iam:${bot.roleArn}`,
+          role: "User",
+        })
+      ).status,
+      201,
+    );
+  }
+
+  const operations: string[] = [];
+  let lostInvite = false;
+  const workspace: SlackWorkspace = {
+    teamId: "T123456",
+    verify: async () => {},
+    create: async () => {
+      operations.push("create");
+      return { appId: "A123456" };
+    },
+    setIcon: async (_id, avatar) => {
+      operations.push("icon");
+      assert.equal(avatar, "encoded-avatar");
+    },
+    install: async () => {
+      operations.push("install");
+      return "xoxb-test";
+    },
+    identify: async () => slackUser,
+    invite: async (id, user) => {
+      operations.push(`invite:${id}:${user}`);
+      lostInvite = true;
+      throw new IntegrationError(
+        "Slack returned no invitation response.",
+        undefined,
+        false,
+      );
+    },
+    kick: async (id, user) => {
+      operations.push(`kick:${id}:${user}`);
+    },
+    deleteApp: async () => {
+      operations.push("delete");
+    },
+  };
+  const secrets = {
+    readBot: async () => undefined,
+    saveBot: async () => {},
+    deleteBot: async () => {
+      operations.push("delete-secret");
+    },
+  };
+  const path = `/bots/${bot.id}`;
+  const run = async (current = ready) =>
+    reconcileIntegration(db, blobs, current, secrets, workspace, undefined);
+  // An independent Slack setup failure cannot block the avatar.
+  await reconcileIntegration(
+    db,
+    blobs,
+    ready,
+    secrets,
+    undefined,
+    undefined,
+    async () => "encoded-avatar",
+  );
+  assert.equal(
+    (await call("GET", `${path}/avatar`, undefined, undefined, boss)).body
+      .image,
+    "encoded-avatar",
+  );
+  assert.equal(
+    (
+      await call(
+        "GET",
+        `${path}/avatar`,
+        undefined,
+        undefined,
+        "cognito:stranger",
+      )
+    ).status,
+    404,
+  );
+  await run();
+  assert.ok(lostInvite);
+  assert.deepEqual(operations, [
+    "create",
+    "icon",
+    "install",
+    `invite:${channel}:${slackUser}`,
+  ]);
+
+  const principal = encodeURIComponent(`iam:${bot.roleArn}`);
+  assert.equal(
+    (await call("DELETE", `/projects/FIRST/members/${principal}`, undefined, 1))
+      .status,
+    204,
+  );
+  await run();
+  assert.ok(operations.every((entry) => !entry.startsWith("kick:")));
+  const second = await call("GET", "/projects/SECOND");
+  assert.equal(
+    (await call("DELETE", "/projects/SECOND", undefined, second.body.version))
+      .status,
+    202,
+  );
+  await run();
+  assert.equal(operations.at(-1), `kick:${channel}:${slackUser}`);
+  await run();
+  assert.equal(
+    operations.filter((entry) => entry.startsWith("kick:")).length,
+    1,
+  );
+
+  const deletion = await call("DELETE", path, undefined, ready.version);
+  assert.equal(deletion.status, 202);
+  await run(deletion.body);
+  assert.deepEqual(operations.slice(-2), ["delete", "delete-secret"]);
+  assert.equal(
+    (await call("GET", `${path}/integrations`)).body.slack,
+    "removed",
+  );
+});
+
+test("a lost Slack create response never creates a duplicate app", async () => {
+  const db = new MemoryStore();
+  const blobs = new MemoryBlobs();
+  const id = randomUUID();
+  const bot = { id, status: "ready", name: "Builder" } as Bot;
+  await db.commit([
+    {
+      row: {
+        pk: botRegistry,
+        sk: integrationKey(id),
+        value: { avatarReady: true },
+        version: 1,
+      },
+      expected: null,
+    },
+    {
+      row: { pk: botRegistry, sk: `BOT#${id}`, value: bot, version: 1 },
+      expected: null,
+    },
+  ]);
+  let creates = 0;
+  const workspace = {
+    teamId: "T123456",
+    create: async () => {
+      creates++;
+      throw new IntegrationError("Transport failed.", undefined, false);
+    },
+  } as unknown as SlackWorkspace;
+  const secrets = {
+    readBot: async () => undefined,
+    saveBot: async () => {},
+    deleteBot: async () => {},
+  };
+  await reconcileIntegration(db, blobs, bot, secrets, workspace, undefined);
+  await reconcileIntegration(db, blobs, bot, secrets, workspace, undefined);
+  const state = await db.get<BotIntegration>(botRegistry, integrationKey(id));
+  assert.equal(creates, 1);
+  assert.match(state!.value.slackError!, /needs review/);
+});
+
+test("the provider requests a cartoon PNG using the bot name and SOUL.md", async () => {
+  const png = Buffer.alloc(24);
+  png.set(Buffer.from("89504e470d0a1a0a", "hex"));
+  png.write("IHDR", 12);
+  png.writeUInt32BE(1024, 16);
+  png.writeUInt32BE(1024, 20);
+  const data = png.toString("base64");
+  const avatar = await generateAvatar(
+    "fake",
+    { name: "Builder", soul: "Astronaut" },
+    async (_url, request) => {
+      const body = JSON.parse(String(request?.body));
+      assert.match(body.prompt, /cartoon/);
+      assert.match(body.prompt, /"name":"Builder"/);
+      assert.match(body.prompt, /"SOUL.md":"Astronaut"/);
+      return Response.json({ data: [{ b64_json: data }] });
+    },
+  );
+  assert.equal(avatar, data);
+});
+
+test("Slack treats a missing manager and a missing target as different kick outcomes", async () => {
+  let present = true;
+  const slack = new SlackClient(
+    "T123456",
+    "xoxp-test",
+    async (request, init) => {
+      const url = new URL(String(request));
+      if (url.pathname.endsWith("conversations.kick"))
+        return Response.json({ ok: false, error: "not_in_channel" });
+      assert.equal(init?.method, "GET");
+      assert.equal(url.searchParams.get("channel"), channel);
+      return Response.json({ ok: true, members: present ? [slackUser] : [] });
+    },
+  );
+  await assert.rejects(slack.kick(channel, slackUser), /not_in_channel/);
+  present = false;
+  await slack.kick(channel, slackUser);
+});

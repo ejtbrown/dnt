@@ -15,6 +15,8 @@ import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import * as sns from "aws-cdk-lib/aws-sns";
 import * as events from "aws-cdk-lib/aws-lambda-event-sources";
+import * as eventbridge from "aws-cdk-lib/aws-events";
+import * as eventTargets from "aws-cdk-lib/aws-events-targets";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as apigw from "aws-cdk-lib/aws-apigatewayv2";
 import {
@@ -29,6 +31,11 @@ import * as route53 from "aws-cdk-lib/aws-route53";
 import * as targets from "aws-cdk-lib/aws-route53-targets";
 import * as acm from "aws-cdk-lib/aws-certificatemanager";
 import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
+import {
+  openAISecret,
+  slackBotSecretPrefix,
+  slackManagerSecret,
+} from "../src/bots/integrations.js";
 import { botRegistry } from "../src/bots/model.js";
 import { botEnrollmentPolicies } from "./bots.js";
 import type { Config } from "./config.js";
@@ -289,6 +296,67 @@ export class AppStack extends Stack {
     new CfnOutput(this, "GroupWorkerName", { value: groupWorker.functionName });
     new CfnOutput(this, "GroupFailuresQueue", {
       value: groupFailures.queueUrl,
+    });
+    const botIntegrations = new lambda.Function(this, "BotIntegrations", {
+      runtime: lambda.Runtime.NODEJS_24_X,
+      architecture: lambda.Architecture.ARM_64,
+      handler: "index.handler",
+      code: lambda.Code.fromAsset("dist/bot-integrations"),
+      timeout: Duration.minutes(5),
+      memorySize: 512,
+      reservedConcurrentExecutions: 1,
+      retryAttempts: 0,
+      maxEventAge: Duration.minutes(1),
+      logGroup: new logs.LogGroup(this, "BotIntegrationLogs", {
+        retention: logs.RetentionDays.ONE_MONTH,
+        removalPolicy: RemovalPolicy.RETAIN,
+      }),
+      environment: {
+        TABLE_NAME: data.table.tableName,
+        CONTENT_BUCKET: data.content.bucketName,
+      },
+    });
+    data.table.grantReadWriteData(botIntegrations);
+    data.content.grantRead(botIntegrations, "bot-avatars/*");
+    data.content.grantPut(botIntegrations, "bot-avatars/*");
+    const secretArn = (name: string) =>
+      `arn:aws:secretsmanager:${config.region}:${config.account}:secret:${name}`;
+    botIntegrations.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["secretsmanager:GetSecretValue"],
+        resources: [
+          secretArn(openAISecret + "-??????"),
+          secretArn(slackManagerSecret + "-??????"),
+          secretArn(slackBotSecretPrefix + "*"),
+        ],
+      }),
+    );
+    botIntegrations.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: [
+          "secretsmanager:CreateSecret",
+          "secretsmanager:PutSecretValue",
+          "secretsmanager:DeleteSecret",
+        ],
+        resources: [secretArn(slackBotSecretPrefix + "*")],
+      }),
+    );
+    const integrationSchedule = new eventbridge.Rule(
+      this,
+      "BotIntegrationSchedule",
+      {
+        ruleName: "dnt-app-bot-integrations",
+        schedule: eventbridge.Schedule.rate(Duration.minutes(1)),
+      },
+    );
+    integrationSchedule.addTarget(
+      new eventTargets.LambdaFunction(botIntegrations, {
+        retryAttempts: 0,
+        maxEventAge: Duration.minutes(1),
+      }),
+    );
+    new CfnOutput(this, "BotIntegrationWorkerName", {
+      value: botIntegrations.functionName,
     });
     const api = new apigw.HttpApi(this, "HttpApi", {
       apiName: "dnt",

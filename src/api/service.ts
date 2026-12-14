@@ -10,6 +10,13 @@ import {
   runnerRoleArn,
   type Bot,
 } from "../bots/model.js";
+import {
+  avatarKey,
+  integrationKey,
+  integrationStatus,
+  slackChannelsInput,
+  type BotIntegration,
+} from "../bots/integrations.js";
 import { requestBotSync } from "../bots/sync.js";
 import {
   changeKey,
@@ -726,6 +733,34 @@ export class Service {
         body: bot.value,
         headers: { etag: `"${bot.version}"` },
       };
+    if (section === "integrations" && path.length === 2 && method === "GET") {
+      const state = await this.db.get<BotIntegration>(
+        botRegistry,
+        integrationKey(id),
+      );
+      return {
+        status: 200,
+        body: integrationStatus(
+          state?.value ?? {},
+          ["deleting", "deleted"].includes(bot.value.status),
+        ),
+      };
+    }
+    if (section === "avatar" && path.length === 2 && method === "GET") {
+      const state = await this.db.get<BotIntegration>(
+        botRegistry,
+        integrationKey(id),
+      );
+      if (
+        !state?.value.avatarReady ||
+        ["deleting", "deleted"].includes(bot.value.status)
+      )
+        throw new HttpError(404, "Bot avatar not found");
+      return {
+        status: 200,
+        body: { image: await this.blobs.get(avatarKey(id)) },
+      };
+    }
     if (section === "projects" && path.length <= 3) {
       const principal = `iam:${bot.value.roleArn}`;
       if (!subject && method === "GET")
@@ -1136,6 +1171,50 @@ export class Service {
         body: project.value,
         headers: { etag: `"${project.version}"` },
       };
+    if (child === "slack-channels" && path.length === 3) {
+      this.requireRole(membership, "Administrator");
+      if (!(await this.isDntAdmin(req.principal)))
+        throw new HttpError(
+          403,
+          "Only DNT administrators can manage Slack channel mappings",
+        );
+      if (method === "GET")
+        return {
+          status: 200,
+          body: {
+            channels: project.value.slackChannels ?? [],
+            version: project.version,
+          },
+          headers: { etag: `"${project.version}"` },
+        };
+      if (method === "PATCH") {
+        this.expected(req, project);
+        const { channels } = slackChannelsInput.parse(req.body);
+        return this.mutate(req, membership, project, async () => {
+          const value = {
+            ...project.value,
+            slackChannels: channels.sort(),
+            version: project.version + 1,
+            updatedAt: now(),
+          };
+          return {
+            response: {
+              status: 200,
+              body: { channels: value.slackChannels, version: value.version },
+              headers: { etag: `"${value.version}"` },
+            },
+            writes: [
+              { row: row(pk, "META", value), expected: project.version },
+            ],
+            action: "project.slack_channels.updated",
+            target: slug,
+            before: { channels: project.value.slackChannels ?? [] },
+            after: { channels: value.slackChannels },
+          };
+        });
+      }
+      throw new HttpError(405, "Method not allowed");
+    }
     if (child === "assignees" && !id && path.length === 3 && method === "GET") {
       this.requireRole(membership, "Maintainer");
       const page = await this.page<Membership>(pk, "MEMBER#", req);

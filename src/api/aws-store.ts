@@ -133,13 +133,17 @@ export class S3Blobs implements Blobs {
     readonly bucket: string,
     readonly client = new S3Client({}),
   ) {}
-  async put(key: string, content: string) {
+  async put(
+    key: string,
+    content: string,
+    contentType = "text/markdown; charset=utf-8",
+  ) {
     await this.client.send(
       new PutObjectCommand({
         Bucket: this.bucket,
         Key: key,
         Body: content,
-        ContentType: "text/markdown; charset=utf-8",
+        ContentType: contentType,
         IfNoneMatch: "*",
       }),
     );

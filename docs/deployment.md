@@ -114,3 +114,32 @@ This release adds immutable work-item revisions, explicit nested decision reacti
 All project members now read all documentation trees. The trees are content audiences, not security partitions. User is strictly read-only, Maintainer can add/edit/soft-delete work items and add/edit/delete documents and add/edit comments, and Administrator additionally manages project membership. A project membership grant invites an existing enabled shared-Cognito account; DNT does not create new accounts or send enrollment email. Original author/actor labels remain historical; transport provenance (`web`, `agent`, `mcp`) is server-assigned, but a `web` API token is not proof of an interactive human action.
 
 Ordinary reloads and private entry points also try `prompt=none` once. A per-tab noncredential stop flag prevents automatic attempts after errors, cancellation or explicit logout; successful sign-in clears it. Anonymous public document links stay public without an unsolicited redirect. Renewal rechecks active requests after asynchronous PKCE preparation immediately before capturing drafts and navigating.
+
+### Bot avatars and Slack
+
+The bot integration worker checks DNT once per minute when idle. It generates a square cartoon PNG from the bot name and SOUL.md using the OpenAI Images API. DNT stores the PNG in its private content bucket and loads it on the bot's page for administrators and the bot's bosses. The image stays with that identity after later profile edits. The worker uses the existing `dnt/openclaw/openai` secret.
+
+To turn on automatic Slack enrollment, create a private **DNT Bot Manager** app in the project workspace and authorize it once with a workspace-level user who can install apps, invite and remove members, and belongs to the project channels. Give its user token the following scopes.
+
+```yaml
+display_information:
+  name: DNT Bot Manager
+oauth_config:
+  scopes:
+    user:
+      - app_configurations:write
+      - managed_apps:install
+      - channels:read
+      - channels:write
+      - groups:read
+      - groups:write
+settings:
+  org_deploy_enabled: false
+  token_rotation_enabled: false
+```
+
+Store the user OAuth token and workspace ID in the DNT account's Secrets Manager in us-east-2 under `dnt/slack/manager` as JSON with `userToken` and `teamId`. Slack's workspace policy still governs app installation. Approvals requested by that policy must be resolved in Slack. [Slack Add to Slack setup](https://docs.slack.dev/app-management/add-to-slack/getting-started/).
+
+A DNT administrator who is also a project administrator can edit that project's channel IDs under **Members → Slack project channels**. Each bot has its own app and icon. Its managed channel membership is the union of its current project grants. Clearing a mapping, revoking a grant, or deleting a project prompts removal when the bot has no remaining grant for that channel. Bot deletion removes the Slack app and schedules deletion of the credential under `dnt/slack/bots/<bot-id>`. Slack displays the app identity, and a Socket Mode client can consume the bot-specific credentials from Secrets Manager with its own authorized access.
+
+If Slack reports that app creation needs review, use the DNT bot UUID in the Slack app description to locate any app left by the interrupted request. After confirming which app belongs to that bot, an operator can restore the checkpoint by writing the app ID and workspace ID as `appId` and `teamId` in `dnt/slack/bots/<bot-id>`. Include the app-level token as `appToken` if available. If Slack confirms that no app was created, clear the pending creation checkpoint in the bot's integration row before retrying.

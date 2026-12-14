@@ -38,7 +38,7 @@ export interface Store {
   commit(writes: Write[], checks?: Check[]): Promise<void>;
 }
 export interface Blobs {
-  put(key: string, content: string): Promise<void>;
+  put(key: string, content: string, contentType?: string): Promise<void>;
   get(key: string): Promise<string>;
 }
 
