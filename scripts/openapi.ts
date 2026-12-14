@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { z } from "zod";
+import { slackChannelsInput } from "../src/bots/integrations.js";
 import { botInput, botPatch, botGrantInput } from "../src/bots/model.js";
 import {
   docInput,
@@ -25,6 +26,7 @@ const object = (
   properties: Record<string, unknown>,
   required = Object.keys(properties),
 ) => ({ type: "object", properties, required, additionalProperties: false });
+const slackChannels = z.toJSONSchema(slackChannelsInput.shape.channels);
 const project = object({
   slug: string,
   name: string,
@@ -36,6 +38,7 @@ const project = object({
   updatedAt: date,
 });
 (project.properties as Record<string, unknown>).deletedAt = date;
+(project.properties as Record<string, unknown>).slackChannels = slackChannels;
 const membership = object({
   project: string,
   principal: string,
@@ -150,6 +153,25 @@ const schemas: Record<string, unknown> = {
     ["items"],
   ),
   BotInput: z.toJSONSchema(botInput),
+  BotAvatar: object({
+    image: {
+      type: "string",
+      contentEncoding: "base64",
+      contentMediaType: "image/png",
+    },
+  }),
+  BotIntegrationStatus: object(
+    {
+      avatar: { enum: ["pending", "ready", "error"] },
+      avatarError: string,
+      slack: { enum: ["pending", "ready", "error", "removed"] },
+      slackError: string,
+      slackChannels: { type: "array", items: slackChannels.items },
+    },
+    ["avatar", "slack", "slackChannels"],
+  ),
+  SlackChannelsInput: z.toJSONSchema(slackChannelsInput),
+  SlackChannelSettings: object({ channels: slackChannels, version }),
   BotPatch: z.toJSONSchema(botPatch),
   BotGrantInput: z.toJSONSchema(botGrantInput),
   Change: object(
@@ -554,12 +576,14 @@ function route(
     operationId,
     summary,
     parameters,
-    ...(path.startsWith("/bots") || path.startsWith("/runner")
+    ...(path.startsWith("/bots") ||
+    path.startsWith("/runner") ||
+    path.endsWith("/slack-channels")
       ? { "x-dnt-mcp": false }
       : {}),
     ...(path === "/bots/self" || path.startsWith("/runner")
       ? { security: [{ sigv4: [] }] }
-      : path.startsWith("/bots")
+      : path.startsWith("/bots") || path.endsWith("/slack-channels")
         ? { security: [{ cognito: [] }] }
         : {}),
     ...(input
@@ -819,6 +843,22 @@ route(
   { paginated: true },
 );
 route(
+  "/projects/{project}/slack-channels",
+  "get",
+  "getProjectSlackChannels",
+  "Read the project Slack channel IDs as a DNT and project administrator",
+  "SlackChannelSettings",
+);
+route(
+  "/projects/{project}/slack-channels",
+  "patch",
+  "setProjectSlackChannels",
+  "Replace the project Slack channel IDs as a DNT and project administrator",
+  "SlackChannelSettings",
+  "SlackChannelsInput",
+  { version: true },
+);
+route(
   "/projects/{project}/members",
   "get",
   "listMembers",
@@ -918,7 +958,7 @@ route(
   "/bots",
   "post",
   "createBot",
-  "Create a bot and queue its IAM enrollment",
+  "Create a bot and queue IAM enrollment, avatar generation, and Slack enrollment",
   "Bot",
   "BotInput",
   { status: 202 },
@@ -959,10 +999,24 @@ route(
   "/bots/{bot}",
   "delete",
   "deleteBot",
-  "Revoke bot access and queue AWS identity cleanup",
+  "Revoke bot access and queue AWS identity and Slack app cleanup",
   "Bot",
   undefined,
   { version: true, status: 202 },
+);
+route(
+  "/bots/{bot}/integrations",
+  "get",
+  "getBotIntegrations",
+  "Read avatar and Slack enrollment status as a bot boss or DNT administrator",
+  "BotIntegrationStatus",
+);
+route(
+  "/bots/{bot}/avatar",
+  "get",
+  "getBotAvatar",
+  "Read the bot’s private cartoon avatar as a bot boss or DNT administrator",
+  "BotAvatar",
 );
 route(
   "/bots/{bot}/reconcile",
