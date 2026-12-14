@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { z } from "zod";
+import { repoInput, repoPatch } from "../src/shared/repos.js";
 import { slackChannelsInput } from "../src/bots/integrations.js";
 import { botInput, botPatch, botGrantInput } from "../src/bots/model.js";
 import {
@@ -189,6 +190,33 @@ const schemas: Record<string, unknown> = {
     },
     ["avatar", "slack", "slackChannels"],
   ),
+  ProjectRepo: object(
+    {
+      id: { type: "string", format: "uuid" },
+      repository: string,
+      url: { type: "string", format: "uri" },
+      defaultBranch: string,
+      githubRepositoryId: { type: "integer", minimum: 1 },
+      version,
+      createdAt: date,
+      updatedAt: date,
+    },
+    [
+      "id",
+      "repository",
+      "url",
+      "defaultBranch",
+      "version",
+      "createdAt",
+      "updatedAt",
+    ],
+  ),
+  ProjectRepoPage: object(
+    { items: { type: "array", items: ref("ProjectRepo") }, nextCursor: string },
+    ["items"],
+  ),
+  ProjectRepoInput: z.toJSONSchema(repoInput),
+  ProjectRepoPatch: z.toJSONSchema(repoPatch),
   SlackChannelsInput: z.toJSONSchema(slackChannelsInput),
   SlackChannelSettings: object({
     channels: slackChannels,
@@ -864,6 +892,48 @@ route(
   "AssigneePage",
   undefined,
   { paginated: true },
+);
+route(
+  "/projects/{project}/repos",
+  "get",
+  "listProjectRepos",
+  "List repositories owned by the project; current project membership required",
+  "ProjectRepoPage",
+  undefined,
+  { paginated: true },
+);
+route(
+  "/projects/{project}/repos",
+  "post",
+  "addProjectRepo",
+  "Register a GitHub repository; DNT and project Administrator permissions required",
+  "ProjectRepo",
+  "ProjectRepoInput",
+);
+route(
+  "/projects/{project}/repos/{repo}",
+  "get",
+  "getProjectRepo",
+  "Read one repository registered to the project",
+  "ProjectRepo",
+);
+route(
+  "/projects/{project}/repos/{repo}",
+  "patch",
+  "updateProjectRepo",
+  "Edit a repository registration; DNT and project Administrator permissions required",
+  "ProjectRepo",
+  "ProjectRepoPatch",
+  { version: true },
+);
+route(
+  "/projects/{project}/repos/{repo}",
+  "delete",
+  "removeProjectRepo",
+  "Remove the registration from DNT; DNT and project Administrator permissions required",
+  undefined,
+  undefined,
+  { version: true },
 );
 route(
   "/projects/{project}/slack-channels",
