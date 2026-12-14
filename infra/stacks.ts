@@ -269,7 +269,6 @@ export class AppStack extends Stack {
             },
           }),
           lambda.FilterCriteria.filter({
-            eventName: ["INSERT", "MODIFY"],
             dynamodb: {
               NewImage: {
                 pk: { S: [botRegistry] },

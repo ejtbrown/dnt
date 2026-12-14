@@ -21,7 +21,12 @@ export function botEnrollmentPolicies(config: Config, accessPolicyArn: string) {
       conditions: taggedRequest,
     }),
     new PolicyStatement({
-      actions: ["iam:GetRole", "iam:DeleteRole"],
+      // IAM evaluates a lookup of a missing role against its default path.
+      actions: ["iam:GetRole"],
+      resources: [roles, `arn:aws:iam::${config.account}:role/dnt-bot-*`],
+    }),
+    new PolicyStatement({
+      actions: ["iam:DeleteRole"],
       resources: [roles],
     }),
     new PolicyStatement({

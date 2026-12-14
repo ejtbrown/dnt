@@ -314,7 +314,6 @@ test("Identity reconciliation is durable, serial, filtered, and isolated from HT
         },
         {
           Pattern: JSON.stringify({
-            eventName: ["INSERT", "MODIFY"],
             dynamodb: {
               NewImage: {
                 pk: { S: ["BOTS"] },
