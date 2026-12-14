@@ -287,11 +287,18 @@ export function ProjectSlackChannels({ project }: { project: string }) {
   const [version, setVersion] = useState<number>();
   const [channels, setChannels] = useState("");
   const [saved, setSaved] = useState("");
+  const [generalConversation, setGeneralConversation] = useState(false);
+  const [savedGeneralConversation, setSavedGeneralConversation] =
+    useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const path = `/projects/${project}/slack-channels`;
-  type Settings = { channels: string[]; version: number };
+  type Settings = {
+    channels: string[];
+    generalConversation: boolean;
+    version: number;
+  };
   useEffect(() => {
     let cancelled = false;
     void api<Settings>(path)
@@ -299,6 +306,8 @@ export function ProjectSlackChannels({ project }: { project: string }) {
         if (cancelled) return;
         setChannels(result.channels.join("\n"));
         setSaved(result.channels.join("\n"));
+        setGeneralConversation(result.generalConversation);
+        setSavedGeneralConversation(result.generalConversation);
         setVersion(result.version);
         setError("");
       })
@@ -325,12 +334,15 @@ export function ProjectSlackChannels({ project }: { project: string }) {
                 .trim()
                 .split(/[\s,]+/)
                 .filter(Boolean),
+              generalConversation,
             },
             version,
           );
           setVersion(result.version);
           setChannels(result.channels.join("\n"));
           setSaved(result.channels.join("\n"));
+          setGeneralConversation(result.generalConversation);
+          setSavedGeneralConversation(result.generalConversation);
         } catch (error) {
           setError((error as Error).message);
         } finally {
@@ -349,6 +361,15 @@ export function ProjectSlackChannels({ project }: { project: string }) {
           disabled={busy || version === undefined}
         />
       </label>
+      <label className="checkbox-label">
+        <input
+          type="checkbox"
+          checked={generalConversation}
+          onChange={(event) => setGeneralConversation(event.target.checked)}
+          disabled={busy || version === undefined}
+        />
+        Let bots reply to general conversation in these channels
+      </label>
       {error && <p role="alert">{error}</p>}
       <div className="form-actions">
         {error && (
@@ -362,7 +383,12 @@ export function ProjectSlackChannels({ project }: { project: string }) {
         )}
         <button
           className="secondary"
-          disabled={busy || version === undefined || channels === saved}
+          disabled={
+            busy ||
+            version === undefined ||
+            (channels === saved &&
+              generalConversation === savedGeneralConversation)
+          }
         >
           Save Slack channels
         </button>

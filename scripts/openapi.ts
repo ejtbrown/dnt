@@ -39,6 +39,9 @@ const project = object({
 });
 (project.properties as Record<string, unknown>).deletedAt = date;
 (project.properties as Record<string, unknown>).slackChannels = slackChannels;
+(project.properties as Record<string, unknown>).slackGeneralConversation = {
+  type: "boolean",
+};
 const membership = object({
   project: string,
   principal: string,
@@ -136,13 +139,29 @@ const schemas: Record<string, unknown> = {
     {
       items: {
         type: "array",
-        items: object({
-          id: { type: "string", format: "uuid" },
-          roleArn: string,
-          profileArn: string,
-          codexHosts: botHostList,
-          version,
-        }),
+        items: object(
+          {
+            id: { type: "string", format: "uuid" },
+            roleArn: string,
+            profileArn: string,
+            codexHosts: botHostList,
+            version,
+            slack: object({
+              teamId: string,
+              appId: string,
+              userId: string,
+              dmUsers: { type: "array", items: string },
+              channels: {
+                type: "array",
+                items: object({
+                  id: string,
+                  generalConversation: { type: "boolean" },
+                }),
+              },
+            }),
+          },
+          ["id", "roleArn", "profileArn", "codexHosts", "version"],
+        ),
       },
       nextCursor: string,
     },
@@ -171,7 +190,11 @@ const schemas: Record<string, unknown> = {
     ["avatar", "slack", "slackChannels"],
   ),
   SlackChannelsInput: z.toJSONSchema(slackChannelsInput),
-  SlackChannelSettings: object({ channels: slackChannels, version }),
+  SlackChannelSettings: object({
+    channels: slackChannels,
+    generalConversation: { type: "boolean" },
+    version,
+  }),
   BotPatch: z.toJSONSchema(botPatch),
   BotGrantInput: z.toJSONSchema(botGrantInput),
   Change: object(

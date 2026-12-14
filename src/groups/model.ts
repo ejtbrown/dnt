@@ -29,6 +29,7 @@ export interface DirectoryUser {
   username: string;
   name: string;
   email?: string;
+  emailVerified?: boolean;
   enabled: boolean;
   status: string;
 }

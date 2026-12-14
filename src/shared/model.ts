@@ -141,6 +141,7 @@ export const memberInput = z
 export interface Project {
   deletedAt?: string;
   slackChannels?: string[];
+  slackGeneralConversation?: boolean;
   slug: string;
   name: string;
   description: string;

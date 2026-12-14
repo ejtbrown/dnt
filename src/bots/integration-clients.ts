@@ -10,12 +10,12 @@ import {
   openAISecret,
   slackBotSecretPrefix,
   slackManagerSecret,
+  slackUserId,
 } from "./integrations.js";
 import type { Bot } from "./model.js";
 
 const teamId = z.string().regex(/^T[A-Z0-9]+$/);
 const appId = z.string().regex(/^A[A-Z0-9]+$/);
-const userId = z.string().regex(/^[UW][A-Z0-9]+$/);
 const botToken = z.string().startsWith("xoxb-");
 const appToken = z.string().startsWith("xapp-");
 const managerSchema = z.strictObject({
@@ -185,9 +185,11 @@ export interface SlackWorkspace {
   readonly teamId: string;
   verify(): Promise<void>;
   create(bot: Bot): Promise<{ appId: string; appToken?: string }>;
+  update(appId: string, bot: Bot): Promise<void>;
   setIcon(id: string, avatar: string): Promise<void>;
-  install(id: string): Promise<string>;
+  install(id: string): Promise<{ botToken: string; appToken?: string }>;
   identify(token: string): Promise<string>;
+  lookupBoss(token: string, email: string): Promise<string | undefined>;
   invite(channel: string, user: string): Promise<void>;
   kick(channel: string, user: string): Promise<void>;
   deleteApp(id: string): Promise<void>;
@@ -277,7 +279,7 @@ export class SlackClient implements SlackWorkspace {
       );
   }
 
-  async create(bot: Bot) {
+  private manifest(bot: Bot) {
     const name = [...bot.name.replace(/\s+/g, " ").trim()]
       .slice(0, 35)
       .join("");
@@ -286,7 +288,13 @@ export class SlackClient implements SlackWorkspace {
         name,
         description: `DNT-managed bot ${bot.id}`,
       },
-      features: { bot_user: { display_name: name, always_online: false } },
+      features: {
+        bot_user: { display_name: name, always_online: false },
+        app_home: {
+          messages_tab_enabled: true,
+          messages_tab_read_only_enabled: false,
+        },
+      },
       oauth_config: {
         scopes: {
           bot: [
@@ -296,19 +304,42 @@ export class SlackClient implements SlackWorkspace {
             "chat:write",
             "groups:history",
             "groups:read",
+            "im:history",
+            "im:read",
+            "im:write",
+            "users:read",
+            "users:read.email",
           ],
         },
       },
       settings: {
-        event_subscriptions: { bot_events: ["app_mention"] },
+        event_subscriptions: {
+          bot_events: [
+            "app_mention",
+            "message.channels",
+            "message.groups",
+            "message.im",
+          ],
+        },
         socket_mode_enabled: true,
         org_deploy_enabled: false,
         token_rotation_enabled: false,
       },
     };
+    return JSON.stringify(manifest);
+  }
+
+  async update(id: string, bot: Bot) {
+    await this.call("apps.manifest.update", {
+      app_id: id,
+      manifest: this.manifest(bot),
+    });
+  }
+
+  async create(bot: Bot) {
     const result = await this.call("apps.manifest.create", {
       team_id: this.teamId,
-      manifest: JSON.stringify(manifest),
+      manifest: this.manifest(bot),
       generate_app_token: true,
     });
     const id = appId.safeParse(result.app_id);
@@ -357,17 +388,51 @@ export class SlackClient implements SlackWorkspace {
       throw new IntegrationError(
         "Slack did not issue a bot token for the managed installation.",
       );
-    return token.data;
+    return {
+      botToken: token.data,
+      appToken: appToken.safeParse(result.api_access_tokens?.app_level_token)
+        .data,
+    };
   }
 
   async identify(token: string) {
     const result = await this.authenticate(token);
-    const id = userId.safeParse(result.user_id);
+    const id = slackUserId.safeParse(result.user_id);
     if (!id.success || !result.bot_id)
       throw new IntegrationError(
         "Slack did not return a bot user in the configured workspace.",
       );
     return id.data;
+  }
+
+  async lookupBoss(token: string, email: string) {
+    try {
+      const { user } = await this.call(
+        "users.lookupByEmail",
+        { email },
+        token,
+        true,
+      );
+      const id = slackUserId.safeParse(user?.id);
+      if (
+        id.success &&
+        user.team_id === this.teamId &&
+        !user.deleted &&
+        !user.is_bot &&
+        !user.is_app_user &&
+        !user.is_stranger &&
+        user.is_email_confirmed !== false &&
+        user.profile?.email?.toLowerCase() === email.toLowerCase()
+      )
+        return id.data;
+    } catch (error) {
+      if (
+        !(error instanceof IntegrationError) ||
+        error.code !== "users_not_found"
+      )
+        throw error;
+    }
+    return undefined;
   }
 
   async invite(channel: string, user: string) {

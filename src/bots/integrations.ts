@@ -4,6 +4,8 @@ export const integrationKey = (id: string) => `BOT_INTEGRATION#${id}`;
 export const avatarKey = (id: string) => `bot-avatars/${id}.png.base64`;
 export const openAISecret = "dnt/openclaw/openai";
 export const slackManagerSecret = "dnt/slack/manager";
+export const slackMessagingVersion = 1;
+export const slackUserId = z.string().regex(/^[UW][A-Z0-9]+$/);
 export const slackBotSecretPrefix = "dnt/slack/bots/";
 export const slackChannel = z.string().regex(/^[CG][A-Z0-9]{8,31}$/);
 export const slackChannelsInput = z.strictObject({
@@ -13,6 +15,7 @@ export const slackChannelsInput = z.strictObject({
     .refine((channels) => new Set(channels).size === channels.length, {
       message: "Enter each Slack channel only once",
     }),
+  generalConversation: z.boolean().optional(),
 });
 
 export interface BotIntegration {
@@ -24,6 +27,8 @@ export interface BotIntegration {
     creating?: boolean;
     appId?: string;
     iconSet?: boolean;
+    messagingVersion?: number;
+    dm?: { checkedAt: number; bosses: string[]; users: Record<string, string> };
     userId?: string;
     // Record an invitation before sending it so a lost response can still be revoked.
     channels: string[];
