@@ -11385,6 +11385,10 @@
               "null"
             ]
           },
+          "assigneeName": {
+            "type": "string",
+            "description": "Registered bot name returned on work item revisions."
+          },
           "dueDate": {
             "type": [
               "string",
