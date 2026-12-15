@@ -50,11 +50,12 @@ export const agentNameSchema = z
 export interface Attribution {
   principal: string;
   userName: string;
+  displayName?: string;
   agentName?: string;
   source?: "web" | "mcp" | "agent" | "unknown";
 }
 export const attributionLabel = (value: Attribution) =>
-  `${value.userName}${value.agentName ? ` via ${value.agentName}` : ""}`;
+  `${value.displayName ?? value.userName}${value.agentName ? ` via ${value.agentName}` : ""}`;
 
 export const projectInput = z
   .object({
@@ -302,6 +303,7 @@ export interface AuditEvent {
   changedFields?: string[];
   action: string;
   target: string;
+  targetName?: string;
   principal: string;
   at: string;
   attribution: Attribution;
@@ -312,6 +314,7 @@ export interface Page<T> {
 }
 export interface Me {
   principal: string;
+  name?: string;
   canCreateProject: boolean;
   isDntAdmin: boolean;
 }

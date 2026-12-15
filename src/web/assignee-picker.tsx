@@ -1,22 +1,25 @@
 import { useDraftState } from "./session-drafts.js";
 import React, { useEffect, useRef, useState } from "react";
 import { all } from "./api.js";
+import { botIdentity } from "./bot-identity.js";
 type Person = { principal: string; name: string };
 export function AssigneePicker({
   project,
   principal,
+  assigneeName,
   onChange,
   readOnly,
 }: {
   project: string;
   principal: string;
+  assigneeName?: string;
   onChange: (principal: string) => void;
   readOnly: boolean;
 }) {
   const [people, setPeople] = useState<Person[]>([]);
   const [query, setQuery] = useDraftState(
     `assignee:${project}:query`,
-    principal,
+    assigneeName ?? principal,
   );
   const [editing, setEditing] = useDraftState(
     `assignee:${project}:editing`,
@@ -46,12 +49,15 @@ export function AssigneePicker({
       active = false;
     };
   }, [project, readOnly]);
+  const selectedName = people.find((p) => p.principal === principal)?.name;
+  const label =
+    selectedName && selectedName !== principal
+      ? selectedName
+      : (assigneeName ?? principal);
+  const bot = botIdentity(principal, label, people);
   useEffect(() => {
-    if (!editing)
-      setQuery(
-        people.find((p) => p.principal === principal)?.name ?? principal,
-      );
-  }, [people, principal, editing]);
+    if (!editing) setQuery(label);
+  }, [label, editing]);
   useEffect(() => {
     input.current?.setCustomValidity(
       editing && query
@@ -88,24 +94,40 @@ export function AssigneePicker({
       {error && <p role="status">{error}</p>}
       {editing && (
         <ul id="assignee-options" aria-label="Matching project members">
-          {matches.map((p) => (
-            <li key={p.principal}>
-              <button
-                type="button"
-                onClick={() => {
-                  onChange(p.principal);
-                  setQuery(p.name);
-                  setEditing(false);
-                }}
-              >
-                {p.name} <small>{p.principal}</small>
-              </button>
-            </li>
-          ))}
+          {matches.map((p) => {
+            const optionBot = botIdentity(p.principal, p.name, people);
+            const detail = optionBot ? optionBot.detail : p.principal;
+            return (
+              <li key={p.principal}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChange(p.principal);
+                    setQuery(p.name);
+                    setEditing(false);
+                  }}
+                >
+                  <bdi>{p.name}</bdi>
+                  {detail && (
+                    <>
+                      {" "}
+                      <small>{detail}</small>
+                    </>
+                  )}
+                </button>
+              </li>
+            );
+          })}
           {!matches.length && <li>No matching project member</li>}
         </ul>
       )}
-      {!editing && principal && <small>Stored identity: {principal}</small>}
+      {!editing &&
+        principal &&
+        (bot ? (
+          bot.detail && <small>{bot.detail}</small>
+        ) : (
+          <small>Stored identity: {principal}</small>
+        ))}
     </div>
   );
 }

@@ -13,6 +13,7 @@ import { EmptyState } from "./empty-state.js";
 import { Dialog } from "./dialog.js";
 import { ProjectPicker, type ProjectSignals } from "./project-picker.js";
 import { AssigneePicker } from "./assignee-picker.js";
+import { botIdentity } from "./bot-identity.js";
 import { ProjectGroups, UserPicker } from "./groups.js";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -115,8 +116,12 @@ function Byline({
   attribution: Attribution;
   principal: string;
 }) {
+  const bot = botIdentity(
+    principal,
+    attribution.displayName ?? attribution.userName,
+  );
   return (
-    <span className="attribution" title={principal}>
+    <span className="attribution" title={bot ? undefined : principal}>
       <bdi>{attributionLabel(attribution)}</bdi>
       <span className="muted"> · {attribution.source ?? "unknown source"}</span>
     </span>
@@ -294,6 +299,14 @@ function App({
     "",
   );
   const [members, setMembers] = useState<Membership[]>([]);
+  const memberIdentities = members.map((member) => {
+    const bot = botIdentity(member.principal, member.name, members);
+    return {
+      member,
+      label: bot?.label ?? member.principal,
+      detail: bot ? bot.detail : member.principal,
+    };
+  });
   const [modal, setModal] = useDraftState<
     "project" | "item" | "doc" | "member" | "history" | null
   >("app:modal", null);
@@ -957,7 +970,8 @@ function App({
               )}
               {!me?.canCreateProject && me?.principal && (
                 <p className="identity-note">
-                  Your identity <code>{me.principal}</code>
+                  Your identity{" "}
+                  {me.name ? <bdi>{me.name}</bdi> : <code>{me.principal}</code>}
                 </p>
               )}
             </EmptyState>
@@ -1220,9 +1234,10 @@ function App({
                                     )}
                                     <span>
                                       <UserRound size={13} aria-hidden="true" />
-                                      {item.assignee
-                                        ? "Assigned"
-                                        : "Unassigned"}
+                                      {item.assigneeName ??
+                                        (item.assignee
+                                          ? "Assigned"
+                                          : "Unassigned")}
                                     </span>
                                   </div>
                                 </button>
@@ -1644,7 +1659,7 @@ function App({
                         </span>
                       </div>
                       <div className="member-list">
-                        {members.map((member) => (
+                        {memberIdentities.map(({ member, label, detail }) => (
                           <div key={member.principal} className="member-row">
                             <div className="avatar" aria-hidden="true">
                               {member.principal.startsWith("iam:") ? (
@@ -1656,10 +1671,10 @@ function App({
                             <div className="member-identity">
                               <bdi>{member.name ?? member.principal}</bdi>
                               {member.email && <small>{member.email}</small>}
-                              <code>{member.principal}</code>
+                              {detail && <code>{detail}</code>}
                             </div>
                             <select
-                              aria-label={`Role for ${member.principal}`}
+                              aria-label={`Role for ${label}`}
                               value={member.role}
                               disabled={busy}
                               onChange={(e) => {
@@ -1688,14 +1703,10 @@ function App({
                             </select>
                             <button
                               className="icon member-remove"
-                              aria-label={`Remove ${member.principal}`}
+                              aria-label={`Remove ${label}`}
                               disabled={busy}
                               onClick={() => {
-                                if (
-                                  confirm(
-                                    `Remove ${member.principal} from ${slug}?`,
-                                  )
-                                )
+                                if (confirm(`Remove ${label} from ${slug}?`))
                                   run(async () => {
                                     await api(
                                       `/projects/${slug}/members/${encodeURIComponent(member.principal)}`,
@@ -1731,7 +1742,12 @@ function App({
                           </dl>
                         </details>
                         <p className="identity-note">
-                          Your identity: <code>{me?.principal}</code>
+                          Your identity:{" "}
+                          {me?.name ? (
+                            <bdi>{me.name}</bdi>
+                          ) : (
+                            <code>{me?.principal}</code>
+                          )}
                         </p>
                       </div>
                     </section>
@@ -2298,6 +2314,9 @@ function ItemForm({
           <AssigneePicker
             project={project}
             principal={assignee}
+            assigneeName={
+              initial?.assignee === assignee ? initial.assigneeName : undefined
+            }
             onChange={setAssignee}
             readOnly={readOnly}
           />
@@ -2632,13 +2651,16 @@ function ProjectActivity({ project }: { project: string }) {
         events.map((event, index) => {
           const record = event.after ?? event.before;
           const subject =
-            record && typeof record === "object"
+            event.targetName ??
+            (record && typeof record === "object"
               ? "title" in record
                 ? record.title
                 : "repository" in record
                   ? record.repository
-                  : undefined
-              : undefined;
+                  : "name" in record && typeof record.name === "string"
+                    ? botIdentity(event.target, record.name)?.name
+                    : undefined
+              : undefined);
           return (
             <article key={`${event.at}/${index}`}>
               <span className="activity-icon">

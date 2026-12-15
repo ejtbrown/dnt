@@ -18,6 +18,11 @@ import {
 } from "../src/bots/model.js";
 import { synchronizeBot, type BotRoles } from "../src/bots/sync.js";
 import { MemoryDirectory } from "../src/groups/memory.js";
+import {
+  attributionLabel,
+  type AuditEvent,
+  type WorkItem,
+} from "../src/shared/model.js";
 
 const admin = "cognito:local-developer";
 const boss = "cognito:teammate";
@@ -111,6 +116,7 @@ test("managed bots stamp the registry identity on DNT records and activity", asy
   });
   assert.equal(task.status, 201);
   assert.deepEqual(task.body.attribution, builder);
+  assert.equal(task.body.assigneeName, "Builder");
   const path = `/projects/WORK/items/${task.body.id}`;
   const comment = await asBot("POST", `${path}/comments`, { content: "Initial results." });
   assert.equal(comment.status, 201);
@@ -142,11 +148,53 @@ test("managed bots stamp the registry identity on DNT records and activity", asy
   assert.deepEqual(revision.attribution, builder);
   assert.equal(revision.assignee, principal);
   assert.equal(revision.assigneeName, "Reviewer");
-  const audit = (await request("GET", "/projects/WORK/audit")).body.items;
+  assert.equal((await request("GET", path)).body.assigneeName, "Reviewer");
+  assert.equal(
+    (await request("GET", "/projects/WORK/items")).body.items.find(
+      (item: WorkItem) => item.id === task.body.id,
+    )?.assigneeName,
+    "Reviewer",
+  );
+  const identity = await request("GET", "/me", undefined, undefined, principal);
+  assert.deepEqual(identity.body, {
+    principal,
+    name: "Reviewer",
+    isDntAdmin: false,
+    canCreateProject: false,
+  });
+  const audit: AuditEvent[] = (await request("GET", "/projects/WORK/audit")).body
+    .items;
+  const grant = audit.find(
+    (event) => event.action === "membership.set" && event.target === principal,
+  );
+  assert.equal(grant?.targetName, "Reviewer");
   const actors = audit.filter((event: { principal: string }) => event.principal === principal);
   assert.equal(actors.length, 6);
   assert.deepEqual(actors.find((event: { action: string }) => event.action === "comment.created")?.attribution, builder);
   assert.deepEqual(actors.find((event: { action: string }) => event.action === "comment.updated")?.attribution, reviewer);
+
+  const historical = await db.get<WorkItem>(
+    "PROJECT#WORK",
+    `ITEM_REV#${task.body.id}#000000000001`,
+  );
+  assert.ok(historical);
+  await db.commit([
+    {
+      row: {
+        ...historical,
+        version: historical.version + 1,
+        value: {
+          ...historical.value,
+          attribution: { ...builder, userName: principal },
+        },
+      },
+      expected: historical.version,
+    },
+  ]);
+  const legacy = (await request("GET", `${path}/revisions/1`)).body as WorkItem;
+  assert.equal(legacy.attribution.principal, principal);
+  assert.equal(legacy.attribution.userName, principal);
+  assert.equal(attributionLabel(legacy.attribution), "Reviewer");
 });
 
 test("bot enrollment is idempotent and grants standing access to a project", async () => {
