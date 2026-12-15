@@ -875,55 +875,59 @@ function App({
                 </button>
               );
             })}
-          </nav>
-          <div className="nav-label">Workspace</div>
-          <button
-            className={showBots ? "nav-item active" : "nav-item"}
-            disabled={busy || editDoc}
-            aria-current={showBots ? "page" : undefined}
-            onClick={() => {
-              closeNavigation();
-              navigate("/");
-              setShowBots(true);
-            }}
-          >
-            <Users size={17} /> Bots
-          </button>
-          <button
-            className="nav-item dependency-view-button"
-            disabled={!slug || busy || editDoc || loading}
-            onClick={() => {
-              closeNavigation();
-              setShowDependencies(true);
-            }}
-          >
-            <ListTree size={17} /> Dependency View
-          </button>
-          {me?.canCreateProject && (
             <button
-              className="nav-item new-project"
+              className="nav-item dependency-view-button"
+              disabled={!slug || busy || editDoc || loading}
               onClick={() => {
                 closeNavigation();
-                setModal("project");
+                setShowDependencies(true);
               }}
             >
-              <Plus size={17} /> New project
+              <ListTree size={17} /> Dependency View
             </button>
-          )}
-          {!!deletedProjects.length && (
-            <details className="deleted-projects">
-              <summary>Deleted projects</summary>
-              {deletedProjects.map((p) => (
-                <button
-                  className="quiet"
-                  key={p.project}
-                  onClick={() => setDeletedProject(p.project)}
-                >
-                  Check {p.project} deletion
-                </button>
-              ))}
-            </details>
-          )}
+          </nav>
+          <div className="nav-label" id="system-navigation-label">
+            System
+          </div>
+          <div role="group" aria-labelledby="system-navigation-label">
+            <button
+              className={showBots ? "nav-item active" : "nav-item"}
+              disabled={busy || editDoc}
+              aria-current={showBots ? "page" : undefined}
+              onClick={() => {
+                closeNavigation();
+                navigate("/");
+                setShowBots(true);
+              }}
+            >
+              <Users size={17} /> Bots
+            </button>
+            {me?.canCreateProject && (
+              <button
+                className="nav-item new-project"
+                onClick={() => {
+                  closeNavigation();
+                  setModal("project");
+                }}
+              >
+                <Plus size={17} /> New project
+              </button>
+            )}
+            {!!deletedProjects.length && (
+              <details className="deleted-projects">
+                <summary>Deleted projects</summary>
+                {deletedProjects.map((p) => (
+                  <button
+                    className="quiet"
+                    key={p.project}
+                    onClick={() => setDeletedProject(p.project)}
+                  >
+                    Check {p.project} deletion
+                  </button>
+                ))}
+              </details>
+            )}
+          </div>
           <div className="sidebar-bottom">
             <div className="connection">
               <span className="tiny-dot" />

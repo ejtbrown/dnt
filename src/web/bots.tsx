@@ -25,11 +25,15 @@ export function BotsPage({
   projects: (Project & { role: Role })[];
 }) {
   const [bots, setBots] = useState<Bot[]>();
+  const [showDeleted, setShowDeleted] = useState(false);
   const [selected, setSelected] = useDraftState("bots:selected", "");
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const active = bots?.find((bot) => bot.id === selected);
+  const visibleBots = bots?.filter(
+    (bot) => showDeleted || bot.status !== "deleted",
+  );
+  const active = visibleBots?.find((bot) => bot.id === selected);
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -71,13 +75,23 @@ export function BotsPage({
       <div className="page-heading">
         <h1>Bots</h1>
         {admin && (
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() => setSelected("new")}
-          >
-            <Plus size={17} aria-hidden="true" /> New bot
-          </button>
+          <div className="bot-heading-actions">
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={showDeleted}
+                onChange={(event) => setShowDeleted(event.target.checked)}
+              />
+              Show deleted bots
+            </label>
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => setSelected("new")}
+            >
+              <Plus size={17} aria-hidden="true" /> New bot
+            </button>
+          </div>
         )}
       </div>
       {error && (
@@ -86,7 +100,7 @@ export function BotsPage({
         </p>
       )}
       {!bots && !error && <p role="status">Loading bots…</p>}
-      {bots?.length === 0 && selected !== "new" && (
+      {visibleBots?.length === 0 && selected !== "new" && (
         <EmptyState
           icon={BotIcon}
           title="No bots to display"
@@ -98,10 +112,10 @@ export function BotsPage({
         />
       )}
       <div className="bot-layout">
-        {!!bots?.length && (
+        {!!visibleBots?.length && (
           <nav className="admin-panel bot-navigation" aria-label="Bot list">
             <h2>Workspace bots</h2>
-            {bots.map((bot) => (
+            {visibleBots.map((bot) => (
               <button
                 type="button"
                 key={bot.id}
@@ -139,7 +153,7 @@ export function BotsPage({
             }
           />
         )}
-        {!!bots?.length && !active && selected !== "new" && (
+        {!!visibleBots?.length && !active && selected !== "new" && (
           <EmptyState
             icon={BotIcon}
             title="Choose a bot to view its settings"

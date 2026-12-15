@@ -82,7 +82,12 @@ test("dependency view opens large project-scoped dialog and project options show
       .getByRole("img", { name: "Contains Needs Attention work" }),
   ).toBeVisible();
   await page.locator("#project-options button").click();
+  const system = page.getByRole("group", { name: "System", exact: true });
+  await expect(
+    system.getByRole("button", { name: "Bots", exact: true }),
+  ).toBeVisible();
   await page
+    .getByRole("navigation", { name: "Project sections" })
     .getByRole("button", { name: "Dependency View", exact: true })
     .click();
   const dialog = page.getByRole("dialog");
