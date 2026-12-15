@@ -2517,6 +2517,16 @@ dialog.work-item-dialog .dialog-title {
   color: var(--muted);
 }
 
+.bot-heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 16px;
+}
+.bot-heading-actions .checkbox-label {
+  min-height: 36px;
+}
 .bot-layout {
   display: grid;
   grid-template-columns: minmax(162px, 235px) minmax(0, 1fr);
