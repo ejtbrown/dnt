@@ -64,6 +64,7 @@ const item = object(
     description: string,
     state: { enum: states },
     assignee: { type: ["string", "null"] },
+    assigneeName: { type: "string", description: "Registered bot name returned on work item revisions." },
     dueDate: { type: ["string", "null"], format: "date" },
     dependencies: { type: "array", items: string },
     relatedTasks: { type: "array", items: string },

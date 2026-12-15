@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { Service } from "../src/api/service.js";
+import { Service, type Request } from "../src/api/service.js";
 import { authenticate } from "../src/api/auth.js";
 import {
   Conflict,
@@ -64,12 +64,14 @@ function setup(db = new MemoryStore()) {
     version?: number,
     principal = admin,
     key = randomUUID(),
+    actor?: Pick<Request, "userName" | "agentName" | "origin">,
   ) =>
     service.handle({
       method,
       path: `/${principal.startsWith("iam:") ? "agent" : "api"}/v1${path}`,
       body,
       principal,
+      ...actor,
       headers: {
         "idempotency-key": key,
         ...(version !== undefined ? { "if-match": `"${version}"` } : {}),
@@ -88,6 +90,64 @@ function setup(db = new MemoryStore()) {
     (await request("GET", `/bots/${id}`)).body as Bot;
   return { db, request, create, read };
 }
+
+test("managed bots stamp the registry identity on DNT records and activity", async () => {
+  const { db, request, create, read } = setup();
+  const bot = (await create()).body as Bot;
+  await synchronizeBot(db, { provision: async () => fakeProfile, remove: async () => {} }, bot.id);
+  const principal = `iam:${bot.roleArn}`;
+  await request("POST", "/projects", { slug: "WORK", name: "Work" });
+  await request("POST", `/bots/${bot.id}/projects/WORK`, { role: "Maintainer" });
+  const parentId = await addEpic(request, "WORK");
+  const asBot = (method: string, path: string, body: unknown, version?: number) =>
+    request(method, path, body, version, principal, randomUUID(), {
+      userName: "Erick Brown",
+      agentName: "Jarvis",
+      origin: "mcp",
+    });
+  const builder = { principal, userName: "Builder", source: "agent" };
+  const task = await asBot("POST", "/projects/WORK/items", {
+    kind: "Task", title: "Verify the report", parentId, assignee: principal,
+  });
+  assert.equal(task.status, 201);
+  assert.deepEqual(task.body.attribution, builder);
+  const path = `/projects/WORK/items/${task.body.id}`;
+  const comment = await asBot("POST", `${path}/comments`, { content: "Initial results." });
+  assert.equal(comment.status, 201);
+  assert.deepEqual(comment.body.attribution, builder);
+  const document = await asBot("POST", "/projects/WORK/docs/User", { title: "Report", content: "Draft" });
+  assert.equal(document.status, 201);
+  assert.deepEqual(document.body.attribution, builder);
+
+  const profile = await read(bot.id);
+  const renamed = await request("PATCH", `/bots/${bot.id}`, { name: "Reviewer" }, profile.version, boss);
+  assert.equal(renamed.status, 200);
+  const reviewer = { ...builder, userName: "Reviewer" };
+  const edited = await asBot("PATCH", `${path}/comments/${comment.body.id}`, { content: "Verified results." }, 1);
+  assert.equal(edited.status, 200);
+  assert.deepEqual(edited.body.attribution, builder);
+  assert.deepEqual(edited.body.editAttribution, reviewer);
+  const delivered = await asBot("PATCH", path, { state: "Done" }, 1);
+  assert.equal(delivered.status, 200);
+  assert.deepEqual(delivered.body.attribution, reviewer);
+  const revisedDocument = await asBot("PATCH", `/projects/WORK/docs/User/${document.body.id}`, { content: "Verified" }, 1);
+  assert.equal(revisedDocument.status, 200);
+  assert.deepEqual(revisedDocument.body.attribution, reviewer);
+
+  for (const endpoint of ["assignees", "members"]) {
+    const listing = await request("GET", `/projects/WORK/${endpoint}`);
+    assert.equal(listing.body.items.find((member: { principal: string }) => member.principal === principal)?.name, "Reviewer");
+  }
+  const revision = (await request("GET", `${path}/revisions/1`)).body;
+  assert.deepEqual(revision.attribution, builder);
+  assert.equal(revision.assignee, principal);
+  assert.equal(revision.assigneeName, "Reviewer");
+  const audit = (await request("GET", "/projects/WORK/audit")).body.items;
+  const actors = audit.filter((event: { principal: string }) => event.principal === principal);
+  assert.equal(actors.length, 6);
+  assert.deepEqual(actors.find((event: { action: string }) => event.action === "comment.created")?.attribution, builder);
+  assert.deepEqual(actors.find((event: { action: string }) => event.action === "comment.updated")?.attribution, reviewer);
+});
 
 test("bot enrollment is idempotent and grants standing access to a project", async () => {
   const { db, request, create, read } = setup();

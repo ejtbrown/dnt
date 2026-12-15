@@ -293,7 +293,7 @@ export class Service {
     req: Request,
     membership: Row<Membership> | undefined,
     project: Row<Project> | undefined,
-    work: () => Promise<{
+    work: (attribution: Attribution) => Promise<{
       response: Response;
       writes: Write[];
       action: string;
@@ -305,7 +305,13 @@ export class Service {
     workspace?: string,
   ): Promise<Response> {
     const actingBot = await this.requireActiveBot(req.principal);
-    const attribution = this.attribution(req);
+    const attribution: Attribution = actingBot
+      ? {
+          principal: req.principal,
+          userName: actingBot.value.name,
+          source: "agent",
+        }
+      : this.attribution(req);
     let idempotency: { pk: string; hash: string } | undefined;
     if (req.method === "POST") {
       const token = req.headers["idempotency-key"];
@@ -318,7 +324,7 @@ export class Service {
         pk: `IDEMP#${digest(`${req.principal}\n${req.path}\n${token}`)}`,
         hash: digest(
           JSON.stringify(req.body ?? null) +
-            `\nsource:${req.origin ?? "unknown"}` +
+            `\nsource:${attribution.source ?? "unknown"}` +
             (attribution.agentName === undefined
               ? ""
               : `\nagentName:${JSON.stringify(attribution.agentName)}`),
@@ -356,7 +362,7 @@ export class Service {
       before,
       after,
       checks: extraChecks = [],
-    } = await work();
+    } = await work(attribution);
     const pk =
       workspace ??
       project?.pk ??
@@ -485,7 +491,7 @@ export class Service {
           value: {
             hash: idempotency.hash,
             response,
-            source: req.origin ?? "unknown",
+            source: attribution.source ?? "unknown",
           },
         },
         expected: null,
@@ -654,6 +660,27 @@ export class Service {
     )
       throw new HttpError(403, "Bot identity is inactive");
     return bot;
+  }
+  async registeredBotName(principal: string | null) {
+    const id = principal && managedBotPrincipal(principal);
+    if (!id) return;
+    const bot = await this.db.get<Bot>(botRegistry, botKey(id));
+    return bot && principal === `iam:${bot.value.roleArn}`
+      ? bot.value.name
+      : undefined;
+  }
+  async nameRevisionAssignees(revisions: WorkItem[]) {
+    const names = new Map<string, Promise<string | undefined>>();
+    return Promise.all(
+      revisions.map(async (revision) => {
+        const principal = revision.assignee;
+        if (!principal || !managedBotPrincipal(principal)) return revision;
+        if (!names.has(principal))
+          names.set(principal, this.registeredBotName(principal));
+        const assigneeName = await names.get(principal);
+        return assigneeName ? { ...revision, assigneeName } : revision;
+      }),
+    );
   }
   async bots(req: Request, path: string[]): Promise<Response> {
     if (
@@ -1392,6 +1419,12 @@ export class Service {
     if (child === "assignees" && !id && path.length === 3 && method === "GET") {
       this.requireRole(membership, "Maintainer");
       const page = await this.page<Membership>(pk, "MEMBER#", req);
+      const items = await Promise.all(
+        page.items.map(async ({ principal, name }) => ({
+          principal,
+          name: (await this.registeredBotName(principal)) ?? (name || principal),
+        })),
+      );
       const currentMember = await this.membership(req.principal, slug);
       this.requireRole(currentMember, "Maintainer");
       const currentProject = await this.db.get<Project>(pk, "META");
@@ -1404,22 +1437,27 @@ export class Service {
         );
       return {
         status: 200,
-        body: {
-          ...page,
-          items: page.items.map(({ principal, name }) => ({
-            principal,
-            name: name || principal,
-          })),
-        },
+        body: { ...page, items },
       };
     }
     if (child === "members") {
       this.requireRole(membership, "Administrator");
-      if (!id && method === "GET")
+      if (!id && method === "GET") {
+        const page = await this.page<Membership>(pk, "MEMBER#", req);
         return {
           status: 200,
-          body: await this.page<Membership>(pk, "MEMBER#", req),
+          body: {
+            ...page,
+            items: await Promise.all(
+              page.items.map(async (member) => ({
+                ...member,
+                name:
+                  (await this.registeredBotName(member.principal)) ?? member.name,
+              })),
+            ),
+          },
         };
+      }
       if (!id && method === "POST") {
         const input = memberInput.parse(req.body);
         const assignedBot = await this.requireActiveBot(input.principal);
@@ -1513,22 +1551,23 @@ export class Service {
         "Work item not found",
       );
       const prefix = `ITEM_REV#${id}#`;
-      if (!revision)
+      if (!revision) {
+        const page = await this.page<WorkItem>(pk, prefix, req);
         return {
           status: 200,
-          body: await this.page<WorkItem>(pk, prefix, req),
+          body: { ...page, items: await this.nameRevisionAssignees(page.items) },
         };
+      }
       if (!/^[1-9]\d{0,11}$/.test(revision) || path.length !== 6)
         throw new HttpError(400, "Invalid revision");
+      const snapshot = need(
+        await this.db.get<WorkItem>(pk, `${prefix}${revision.padStart(12, "0")}`),
+        "Revision not found",
+      ).value;
+      const [named] = await this.nameRevisionAssignees([snapshot]);
       return {
         status: 200,
-        body: need(
-          await this.db.get<WorkItem>(
-            pk,
-            `${prefix}${revision.padStart(12, "0")}`,
-          ),
-          "Revision not found",
-        ).value,
+        body: named,
       };
     }
     if (
@@ -1575,7 +1614,7 @@ export class Service {
           if (path.length === 7 && method === "POST") {
             this.requireRole(membership, "Maintainer");
             const input = reactionInput.parse(req.body);
-            return this.mutate(req, membership, project, async () => {
+            return this.mutate(req, membership, project, async (attribution) => {
               if (input.commentVersion !== old.version)
                 throw new HttpError(
                   412,
@@ -1613,7 +1652,7 @@ export class Service {
                 itemId: id,
                 commentId,
                 principal: req.principal,
-                attribution: this.attribution(req),
+                attribution,
                 createdAt: now(),
                 version: 1,
               };
@@ -1687,7 +1726,7 @@ export class Service {
         this.requireRole(membership, "Maintainer");
         this.expected(req, old);
         const input = commentPatch.parse(req.body);
-        return this.mutate(req, membership, project, async () => {
+        return this.mutate(req, membership, project, async (attribution) => {
           const value: WorkItemComment = {
             ...old.value,
             ...input,
@@ -1695,7 +1734,7 @@ export class Service {
             version: old.version + 1,
             updatedAt: now(),
             updatedBy: req.principal,
-            editAttribution: this.attribution(req),
+            editAttribution: attribution,
           };
           const writes: Write[] = [
             { row: row(pk, old.sk, value), expected: old.version },
@@ -1738,7 +1777,7 @@ export class Service {
             ? {}
             : { parentCommentVersion }),
         };
-        return this.mutate(req, membership, project, async () => {
+        return this.mutate(req, membership, project, async (attribution) => {
           let parent: Row<WorkItemComment> | undefined;
           if (input.parentCommentId) {
             const index = need(
@@ -1784,7 +1823,7 @@ export class Service {
             version: 1,
             createdAt: now(),
             createdBy: req.principal,
-            attribution: this.attribution(req),
+            attribution,
           };
           const key = `${prefix}${value.createdAt}#${value.id}`;
           return {
@@ -1827,7 +1866,7 @@ export class Service {
       if (!id && method === "POST") {
         const input = itemInput.parse(req.body);
         this.requireRole(membership, "Maintainer");
-        return this.mutate(req, membership, project, async () => {
+        return this.mutate(req, membership, project, async (attribution) => {
           const checks = await this.validateItem(
             slug,
             input,
@@ -1848,7 +1887,7 @@ export class Service {
             createdAt: now(),
             updatedAt: now(),
             updatedBy: req.principal,
-            attribution: this.attribution(req),
+            attribution,
           };
           return {
             response: { status: 201, body: value, headers: { etag: '"1"' } },
@@ -1892,14 +1931,14 @@ export class Service {
           this.requireRole(membership, "Maintainer");
           this.expected(req, current);
           const patch = itemPatch.parse(req.body);
-          return this.mutate(req, membership, project, async () => {
+          return this.mutate(req, membership, project, async (attribution) => {
             const value = {
               ...current.value,
               ...patch,
               version: current.version + 1,
               updatedAt: now(),
               updatedBy: req.principal,
-              attribution: this.attribution(req),
+              attribution,
             };
             const checks = await this.validateItem(
               slug,
@@ -1932,13 +1971,13 @@ export class Service {
         if (method === "DELETE") {
           this.requireRole(membership, "Maintainer");
           this.expected(req, current);
-          return this.mutate(req, membership, project, async () => {
+          return this.mutate(req, membership, project, async (attribution) => {
             const value = {
               ...current.value,
               deletedAt: now(),
               updatedAt: now(),
               updatedBy: req.principal,
-              attribution: this.attribution(req),
+              attribution,
               version: current.version + 1,
             };
             let after: string | undefined;
@@ -1986,7 +2025,7 @@ export class Service {
         };
       if (!documentId && method === "POST") {
         const input = docInput.parse(req.body);
-        return this.mutate(req, membership, project, async () => {
+        return this.mutate(req, membership, project, async (attribution) => {
           if (input.parentId)
             need(
               await this.db.get(pk, docKey(tree, input.parentId)),
@@ -2007,7 +2046,7 @@ export class Service {
             createdAt: now(),
             updatedAt: now(),
             updatedBy: req.principal,
-            attribution: this.attribution(req),
+            attribution,
           };
           return {
             response: { status: 201, body: value, headers: { etag: '"1"' } },
@@ -2142,7 +2181,7 @@ export class Service {
         if (!revision && method === "PATCH") {
           this.expected(req, current);
           const patch = docPatch.parse(req.body);
-          return this.mutate(req, membership, project, async () => {
+          return this.mutate(req, membership, project, async (attribution) => {
             const objectKey =
               patch.content === undefined
                 ? current.value.objectKey
@@ -2157,7 +2196,7 @@ export class Service {
               version: current.version + 1,
               updatedAt: now(),
               updatedBy: req.principal,
-              attribution: this.attribution(req),
+              attribution,
             };
             return {
               response: {
