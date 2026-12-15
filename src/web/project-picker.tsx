@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 export type ProjectSignals = { attention: boolean; concept: boolean };
 export function ProjectPicker({
@@ -68,16 +69,17 @@ export function ProjectPicker({
         className="project-switch"
         aria-label="Project"
         value={value}
-        disabled={disabled}
+        disabled={disabled || projects.length === 0}
         aria-expanded={open}
         aria-controls="project-options"
         onClick={() => setOpen(!open)}
       >
         <span>
-          {projects.find((p) => p.slug === value)?.name ?? "Select project"}
+          {projects.find((p) => p.slug === value)?.name ??
+            (projects.length ? "Select project" : "No projects")}
         </span>
         {dots(value)}
-        <span aria-hidden="true">▾</span>
+        <ChevronDown size={15} aria-hidden="true" />
       </button>
       {open && (
         <div

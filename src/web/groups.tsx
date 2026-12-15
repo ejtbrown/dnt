@@ -60,18 +60,22 @@ export function ProjectGroups({
   }
   return (
     <section
-      className="project-groups"
+      className="admin-panel project-groups"
       aria-label={`${project} Cognito groups`}
     >
-      <h3>{deleted ? `${project} deletion` : "Cognito groups"}</h3>
+      <div className="admin-panel-heading">
+        <h2>{deleted ? `${project} deletion` : "Cognito groups"}</h2>
+        <p className="group-status" role="status">
+          {status
+            ? `Synchronization: ${status.sync.status}`
+            : "Loading groups…"}
+        </p>
+      </div>
       {error && (
         <p role="alert" className="error">
           {error}
         </p>
       )}
-      <p role="status">
-        {status ? `Synchronization: ${status.sync.status}` : "Loading groups…"}
-      </p>
       {status?.sync.error && <p role="alert">{status.sync.error}</p>}
       {!!status?.sync.missingUsers && (
         <p>
@@ -95,7 +99,7 @@ export function ProjectGroups({
             </small>
             {!deleted && group.exists && group.owned && (
               <button
-                className="quiet"
+                className="secondary"
                 disabled={busy}
                 onClick={() =>
                   work(async () => {
@@ -130,9 +134,8 @@ export function ProjectGroups({
         ))}
       </div>
       <p className="muted">
-        dnt role assignments control access immediately. Cognito groups update
-        shortly afterward. User maps to viewer and can edit tasks and User
-        documentation. IAM members have no Cognito group membership.
+        Project role changes take effect immediately. Cognito groups synchronize
+        afterward. IAM identities have no Cognito group membership.
       </p>
       <button
         className="secondary"
@@ -154,7 +157,7 @@ export function ProjectGroups({
             for recovery; this project slug cannot be reused.
           </p>
           <button
-            className="secondary"
+            className="secondary danger"
             disabled={busy}
             onClick={() => {
               if (
