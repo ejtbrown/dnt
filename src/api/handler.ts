@@ -78,16 +78,14 @@ export async function handler(event: any) {
       query: event.queryStringParameters ?? {},
       principal,
       origin: event.rawPath.startsWith("/agent/") ? "agent" : "web",
-      userName: ["POST", "PATCH", "DELETE"].includes(
-        event.requestContext.http.method,
-      )
-        ? bot
-          ? bot.name
-          : await names.resolve(
+      userName:
+        principal.startsWith("cognito:") &&
+        ["POST", "PATCH", "DELETE"].includes(event.requestContext.http.method)
+          ? await names.resolve(
               principal,
               event.requestContext.authorizer?.jwt?.claims?.username,
             )
-        : undefined,
+          : undefined,
       body,
     });
     return {

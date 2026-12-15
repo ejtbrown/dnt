@@ -172,6 +172,7 @@ export interface WorkItem {
   description: string;
   state?: State;
   assignee: string | null;
+  assigneeName?: string;
   dueDate?: string | null;
   dependencies?: string[];
   relatedTasks?: string[];
