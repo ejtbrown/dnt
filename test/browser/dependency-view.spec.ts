@@ -101,6 +101,24 @@ test("dependency view opens large project-scoped dialog and project options show
   );
   await expect(dialog).toContainText("Decision needed");
   await expect(dialog).not.toContainText("Finished scope");
+  await expect(dialog.locator(".dependency-edge")).toHaveCount(1);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await dialog
+    .getByRole("button", { name: "List", exact: true })
+    .press("Enter");
+  const list = dialog.getByRole("list", { name: "Work item prerequisites" });
+  const dependent = list
+    .getByRole("listitem")
+    .filter({ hasText: "Waiting implementation" });
+  await expect(dependent).toContainText("Implement, upstream Needs Attention");
+  await expect(
+    dependent.getByRole("link", { name: a.id, exact: true }),
+  ).toHaveAttribute("href", `/t/${a.id}`);
+  await expect(dialog.locator(".dialog-body")).toHaveJSProperty(
+    "scrollWidth",
+    await dialog.locator(".dialog-body").evaluate((el) => el.clientWidth),
+  );
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 });

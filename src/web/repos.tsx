@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, GitBranch, Plus } from "lucide-react";
+import { ArrowUpRight, GitBranch, GitFork, Plus } from "lucide-react";
 import type { ProjectRepo } from "../shared/repos.js";
 import { all, api } from "./api.js";
+import { EmptyState } from "./empty-state.js";
 
 export function ProjectRepos({
   project,
@@ -74,11 +75,15 @@ export function ProjectRepos({
   }
 
   return (
-    <section aria-label="Project repositories">
-      {canManage && !editing && (
-        <div className="repository-actions">
+    <section
+      className="admin-panel repository-registry"
+      aria-label="Project repositories"
+    >
+      <div className="admin-panel-heading">
+        <h2>Registered repositories</h2>
+        {canManage && !editing && (
           <button
-            className="primary"
+            className="secondary"
             onClick={() => {
               setEditing("new");
               setError("");
@@ -87,8 +92,8 @@ export function ProjectRepos({
           >
             <Plus size={16} /> Add repository
           </button>
-        </div>
-      )}
+        )}
+      </div>
       {canManage && editing && (
         <RepoForm
           key={editing === "new" ? "new" : editing.id}
@@ -109,7 +114,17 @@ export function ProjectRepos({
       )}
       {!repos && !error && <p role="status">Loading repositories…</p>}
       {repos?.length === 0 && !editing && (
-        <p className="muted">No repositories registered.</p>
+        <EmptyState
+          icon={GitFork}
+          title="No repositories registered"
+          heading="h3"
+          description={
+            canManage
+              ? "Add a repository to record its link and default branch."
+              : "Registered repositories will appear here."
+          }
+          inset
+        />
       )}
       {!!repos?.length && (
         <ul className="repository-list" aria-label="Registered repositories">
@@ -117,26 +132,31 @@ export function ProjectRepos({
             .sort((a, b) => a.repository.localeCompare(b.repository))
             .map((repo) => (
               <li key={repo.id}>
-                <div>
-                  <a
-                    className="repository-link"
-                    href={repo.url}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {repo.repository}{" "}
-                    <ArrowUpRight size={15} aria-hidden="true" />
-                  </a>
-                  <span className="repository-branch">
-                    <GitBranch size={14} aria-hidden="true" />
-                    <span className="sr-only">Default branch </span>
-                    <code>{repo.defaultBranch}</code>
+                <div className="repository-entry">
+                  <span className="repository-icon">
+                    <GitFork size={17} aria-hidden="true" />
                   </span>
+                  <div className="repository-label">
+                    <a
+                      className="repository-link"
+                      href={repo.url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {repo.repository}{" "}
+                      <ArrowUpRight size={15} aria-hidden="true" />
+                    </a>
+                    <span className="repository-branch">
+                      <GitBranch size={14} aria-hidden="true" />
+                      <span className="sr-only">Default branch </span>
+                      <code>{repo.defaultBranch}</code>
+                    </span>
+                  </div>
                 </div>
                 {canManage && (
                   <div className="repository-actions">
                     <button
-                      className="quiet"
+                      className="secondary"
                       disabled={busy || !!editing}
                       aria-label={`Edit ${repo.repository}`}
                       onClick={() => {
@@ -147,7 +167,7 @@ export function ProjectRepos({
                       Edit
                     </button>
                     <button
-                      className="quiet"
+                      className="secondary danger"
                       disabled={busy || !!editing}
                       aria-label={`Remove ${repo.repository}`}
                       onClick={() => void remove(repo)}

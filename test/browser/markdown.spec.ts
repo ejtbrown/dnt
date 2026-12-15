@@ -81,17 +81,17 @@ test("native Markdown edits, formatted descriptions/comments, and arbitrary hist
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Planning", exact: true }).click();
+  const openItem = (item: WorkItem) =>
+    page
+      .getByRole("button", {
+        name:
+          item.kind === "Task"
+            ? new RegExp(`${item.id}.*Task Markdown`)
+            : `Open ${item.id}: ${item.title}`,
+      })
+      .click();
   for (const item of items) {
-    if (item.kind === "Task")
-      await page
-        .getByRole("button", { name: new RegExp(`${item.id}.*Task Markdown`) })
-        .click();
-    else
-      await page
-        .locator("summary")
-        .filter({ hasText: item.title })
-        .getByRole("button", { name: "Edit", exact: true })
-        .click();
+    await openItem(item);
     const description = page.getByRole("region", {
       name: "Work item description",
     });
@@ -127,16 +127,7 @@ test("native Markdown edits, formatted descriptions/comments, and arbitrary hist
     expect(
       (await request("GET", `/projects/MD/items/${item.id}`)).description,
     ).toBe(source);
-    if (item.kind === "Task")
-      await page
-        .getByRole("button", { name: new RegExp(`${item.id}.*Task Markdown`) })
-        .click();
-    else
-      await page
-        .locator("summary")
-        .filter({ hasText: item.title })
-        .getByRole("button", { name: "Edit", exact: true })
-        .click();
+    await openItem(item);
     await page
       .getByRole("textbox", { name: "Comment", exact: true })
       .fill("## Comment heading\n\nA **bold** update.");

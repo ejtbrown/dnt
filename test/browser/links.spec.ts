@@ -157,6 +157,46 @@ test("all work and document links survive reload, select their project and retai
   expect(errors).toEqual([]);
 });
 
+test("mobile documentation keeps page navigation and sharing within reach", async ({
+  page,
+}) => {
+  const f = await setup();
+  await f.route(page);
+  const doc = f.docs[0];
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(documentLink(doc.tree, doc.id));
+  await expect(page.getByRole("heading", { name: doc.title })).toBeVisible();
+
+  const pages = page.getByRole("button", { name: "Pages", exact: true });
+  const currentPage = page.getByRole("button", {
+    name: doc.title,
+    exact: true,
+  });
+  await expect(pages).toHaveAttribute("aria-expanded", "false");
+  await expect(currentPage).toBeHidden();
+  await pages.press("Enter");
+  await expect(currentPage).toHaveAttribute("aria-current", "page");
+  await expect(currentPage).toBeVisible();
+  await pages.press("Enter");
+  await expect(currentPage).toBeHidden();
+
+  const sharing = page.getByRole("button", { name: "Sharing", exact: true });
+  const visibility = page.getByRole("checkbox", {
+    name: "Public",
+    exact: true,
+  });
+  await expect(visibility).toBeHidden();
+  await sharing.press("Enter");
+  await expect(visibility).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Copy Markdown" }),
+  ).toBeVisible();
+  await sharing.press("Enter");
+  await expect(visibility).toBeHidden();
+  await expect(page.getByRole("link", { name: "Direct link" })).toBeVisible();
+  await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
+});
+
 test("Public is opt-in, anonymous readers see one formatted page, and cancellation/deletion/revocation work", async ({
   page,
   context,

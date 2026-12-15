@@ -157,6 +157,138 @@ test("project switching preserves each available navigation section", async ({
   }
 });
 
+test("mobile navigation can be opened and dismissed by keyboard", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const toggle = page.getByRole("button", { name: "Workspace navigation" });
+  const sections = page.getByRole("navigation", { name: "Project sections" });
+  const planning = sections.getByRole("button", { name: "Planning" });
+
+  await expect(
+    page.getByRole("button", { name: "Project", exact: true }),
+  ).toBeVisible();
+  await expect(sections).toBeHidden();
+  await toggle.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await planning.press("Escape");
+  await expect(sections).toBeHidden();
+  await expect(toggle).toBeFocused();
+
+  await toggle.press("Enter");
+  await planning.press("Enter");
+  await expect(sections).toBeHidden();
+  await expect(toggle).toBeFocused();
+  await expect(
+    page.getByRole("heading", { name: "Planning", exact: true }),
+  ).toBeVisible();
+});
+
+test("closing a work item returns keyboard focus to its task card", async ({
+  page,
+}) => {
+  const { task } = await setup(page);
+  await page.goto("/");
+  const card = page.getByRole("button", { name: new RegExp(task.id) });
+  await card.press("Enter");
+  const dialog = page.getByRole("dialog", { name: task.title });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(card).toBeFocused();
+});
+
+test("Planning search reveals matching tasks and keeps their parent groups", async ({
+  page,
+}) => {
+  const { initiative, epic, task } = await setup(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Workspace navigation" }).click();
+  await page.getByRole("button", { name: "Planning", exact: true }).click();
+  const hierarchy = page.getByRole("region", { name: "Planning hierarchy" });
+  const initiativeToggle = hierarchy.getByRole("button", {
+    name: new RegExp(`^Initiative.*${initiative.id}`),
+  });
+  const epicToggle = hierarchy.getByRole("button", {
+    name: new RegExp(`^Epic.*${epic.id}`),
+  });
+  const taskRow = hierarchy.getByRole("button", { name: new RegExp(task.id) });
+  await expect(taskRow).toBeVisible();
+  await initiativeToggle.press("Enter");
+  await expect(taskRow).toBeHidden();
+
+  const search = page.getByRole("textbox", { name: "Find work items" });
+  await search.fill(task.id);
+  await expect(initiativeToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(epicToggle).toBeVisible();
+  await expect(taskRow).toBeVisible();
+  await expect(page.getByText("1 match", { exact: true })).toBeVisible();
+  await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
+  await taskRow.press("Enter");
+  await expect(page.getByRole("dialog", { name: task.title })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(taskRow).toBeFocused();
+
+  await search.fill("unknown work item");
+  await expect(hierarchy.getByText("No matching work items")).toBeVisible();
+  await search.clear();
+  await expect(initiativeToggle).toHaveAttribute("aria-expanded", "false");
+});
+
+test("empty work views show their relevant actions", async ({ page }) => {
+  const { task } = await setup(page);
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: new RegExp(task.id) }),
+  ).toBeVisible();
+  const search = page.getByRole("textbox", { name: "Find work items" });
+  await search.fill("unmatched task");
+  await expect(
+    page.getByRole("heading", { name: "No matching tasks" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Clear search", exact: true }).click();
+  await expect(search).toBeFocused();
+  await expect(
+    page.getByRole("button", { name: new RegExp(task.id) }),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Project", exact: true }).click();
+  await page
+    .locator("#project-options")
+    .getByRole("button", { name: "TWO", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "No tasks yet", exact: true }),
+  ).toBeVisible();
+  const newItem = page.getByRole("button", {
+    name: "New work item",
+    exact: true,
+  });
+  await expect(newItem).toHaveCount(1);
+  await newItem.click();
+  await expect(
+    page.getByRole("dialog", { name: "New work item" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "Planning", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "No initiatives yet", exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Documentation", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "No pages yet", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "New page", exact: true }),
+  ).toHaveCount(1);
+});
+
 test("derived states remain descriptive and User cannot edit task state", async ({
   page,
 }) => {

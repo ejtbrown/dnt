@@ -8,11 +8,18 @@ import {
 } from "./document-versions.js";
 import { useDraftState, hasRestoredDrafts } from "./session-drafts.js";
 import { DependencyView } from "./dependency-view.js";
+import { PlanningHierarchy } from "./planning.js";
+import { EmptyState } from "./empty-state.js";
 import { ProjectPicker, type ProjectSignals } from "./project-picker.js";
-import "./dependency-view.css";
 import { AssigneePicker } from "./assignee-picker.js";
 import { ProjectGroups, UserPicker } from "./groups.js";
-import React, { useEffect, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
@@ -21,16 +28,28 @@ import {
   ListTree,
   Users,
   Plus,
+  ChevronDown,
   ChevronRight,
   ArrowUpRight,
   Search,
   X,
   Check,
   LogOut,
+  LogIn,
+  Globe,
+  FolderOpen,
   FileText,
   History,
-  Settings2,
   Circle,
+  CircleCheck,
+  CircleDashed,
+  CircleDot,
+  CircleX,
+  CalendarDays,
+  ClipboardCheck,
+  Pencil,
+  Menu,
+  UserRound,
   Layers,
   AlertCircle,
   Code2,
@@ -73,13 +92,27 @@ import {
 } from "./api.js";
 import "./style.css";
 
-type Tab = "Board" | "Planning" | "Documentation" | "Repos" | "Members" | "Activity";
+type Tab =
+  "Board" | "Planning" | "Documentation" | "Repos" | "Members" | "Activity";
 const stateClass = (state: string) => state.toLowerCase().replaceAll(" ", "-");
 const shortDate = (date: string) =>
   new Date(date).toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
   });
+const calendarDate = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+const stateIcons = {
+  Concept: CircleDashed,
+  Implement: CircleDot,
+  "Needs Attention": AlertCircle,
+  Review: ClipboardCheck,
+  Done: CircleCheck,
+  Cancelled: CircleX,
+} satisfies Record<State, typeof Circle>;
 function Byline({
   attribution,
   principal,
@@ -122,6 +155,7 @@ function DocumentCopyActions({
   return (
     <>
       <button
+        className="secondary"
         type="button"
         onClick={() =>
           copy(
@@ -135,16 +169,22 @@ function DocumentCopyActions({
       </button>
       {typeof markdown === "string" && (
         <button
+          className="secondary"
           type="button"
-          onClick={() => copy(markdown, "Markdown copied.", "Could not copy Markdown.")}
+          onClick={() =>
+            copy(markdown, "Markdown copied.", "Could not copy Markdown.")
+          }
         >
           Copy Markdown
         </button>
       )}
       {typeof title === "string" && (
         <button
+          className="secondary"
           type="button"
-          onClick={() => copy(title, "Title copied.", "Could not copy the title.")}
+          onClick={() =>
+            copy(title, "Title copied.", "Could not copy the title.")
+          }
         >
           Copy title
         </button>
@@ -156,6 +196,7 @@ function DocumentCopyActions({
 
 function Dialog({
   title,
+  itemLabel,
   children,
   close,
   className,
@@ -163,18 +204,33 @@ function Dialog({
 }: {
   actionsRef?: React.Ref<HTMLDivElement>;
   title: string;
+  itemLabel?: string;
   className?: string;
   children: React.ReactNode;
   close: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
+  const titleId = useId();
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
   }, []);
   return (
-    <dialog ref={ref} onCancel={close} className={className}>
+    <dialog
+      ref={ref}
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
+      }}
+      className={className}
+      aria-labelledby={titleId}
+    >
       <div className="dialog-title">
-        <h2>{title}</h2>
+        <div className="dialog-heading">
+          {itemLabel && <span className="item-reference">{itemLabel}</span>}
+          <h2 id={titleId}>{title}</h2>
+        </div>
         {actionsRef && <div className="item-header-actions" ref={actionsRef} />}
         <button className="icon" aria-label="Close dialog" onClick={close}>
           <X size={20} />
@@ -191,13 +247,40 @@ function Brand({
 }) {
   return (
     <a href="/" className="brand" aria-label="dnt home" onClick={onHome}>
-      <img
-        src="/brand/dnt-hero.png"
-        alt="dnt — Docs ’n Tasks"
-        width={1082}
-        height={411}
-      />
+      <span className="brand-tile">
+        <img src="/brand/dnt-logo.png" alt="" width={601} height={411} />
+      </span>
+      <span className="brand-name">Docs ’n Tasks</span>
     </a>
+  );
+}
+function VisitorPage({
+  onHome,
+  onClick,
+  action,
+  centered,
+  children,
+}: {
+  onHome?: React.MouseEventHandler<HTMLAnchorElement>;
+  onClick?: React.MouseEventHandler<HTMLDivElement>;
+  action?: React.ReactNode;
+  centered?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="visitor-page" onClick={onClick}>
+      <header className="visitor-header">
+        <div className="visitor-header-content">
+          <Brand onHome={onHome} />
+          {action}
+        </div>
+      </header>
+      <main
+        className={centered ? "visitor-main visitor-centered" : "visitor-main"}
+      >
+        {children}
+      </main>
+    </div>
   );
 }
 function App({
@@ -232,6 +315,8 @@ function App({
   const [linkUnavailable, setLinkUnavailable] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [navigationOpen, setNavigationOpen] = useState(false);
+  const navigationToggle = useRef<HTMLButtonElement>(null);
   const [me, setMe] = useState<Me>();
   const [projects, setProjects] = useState<(Project & { role: Role })[]>([]);
   const [slug, setSlug] = useDraftState("app:slug", "");
@@ -246,8 +331,11 @@ function App({
   const [showBots, setShowBots] = useDraftState("app:showBots", false);
   const [items, setItems] = useState<WorkItem[]>([]);
   const [search, setSearch] = useDraftState("app:search", "");
+  const searchInput = useRef<HTMLInputElement>(null);
   const [tree, setTree] = useDraftState<Role>("app:tree", "User");
   const [docs, setDocs] = useState<Document[]>([]);
+  const [docPagesOpen, setDocPagesOpen] = useState(false);
+  const [docSharingOpen, setDocSharingOpen] = useState(false);
   const [selectedDoc, setSelectedDoc] = useDraftState<
     (Document & { content: string }) | undefined
   >("app:selectedDoc", undefined);
@@ -539,14 +627,40 @@ function App({
     setEditItem(undefined);
     setModal("item");
   }
+  function clearWorkSearch() {
+    setSearch("");
+    searchInput.current?.focus();
+  }
+  function closeNavigation() {
+    setNavigationOpen(false);
+    if (navigationToggle.current?.getClientRects().length)
+      navigationToggle.current.focus();
+  }
+  const query = search.trim().toLowerCase();
   const filtered = items.filter((item) =>
-    `${item.id} ${item.title}`.toLowerCase().includes(search.toLowerCase()),
+    `${item.id} ${item.title}`.toLowerCase().includes(query),
   );
   const tasks = filtered.filter((i) => i.kind === "Task");
-  const done = items.filter(
-    (i) => i.kind === "Task" && i.state === "Done",
-  ).length;
-  const total = items.filter((i) => i.kind === "Task").length;
+  const matchCount = tab === "Board" ? tasks.length : filtered.length;
+  const projectTasks = items.filter((i) => i.kind === "Task");
+  const done = projectTasks.filter((i) => i.state === "Done").length;
+  const total = projectTasks.length;
+  const completion = total ? Math.round((done / total) * 100) : 0;
+  const emptyWork =
+    !query &&
+    ((tab === "Board" && total === 0) ||
+      (tab === "Planning" && items.length === 0));
+  const emptyGuide =
+    tab === "Documentation" && docs.length === 0 && !selectedDoc;
+  const pageClass = showBots
+    ? "admin-page"
+    : tab === "Documentation"
+      ? "docs-page"
+      : tab === "Board"
+        ? "board-page"
+        : tab === "Planning"
+          ? "planning-page"
+          : "admin-page";
   const message = (
     <>
       {sessionExpired && (
@@ -589,70 +703,108 @@ function App({
   );
   if (!ready)
     return (
-      <div className="welcome">
-        <Brand />
-        <p>Opening your workspace…</p>
-        {message}
-      </div>
+      <VisitorPage centered>
+        <div className="sign-in-card">
+          <p className="loading-message" role="status">
+            Opening your workspace…
+          </p>
+          {message}
+        </div>
+      </VisitorPage>
     );
-  if (linkLoading || publicDoc || (linkUnavailable && path.startsWith("/d/")))
+  const openingItem = authed && linkLoading && path.startsWith("/t/");
+  if (
+    (linkLoading && !openingItem) ||
+    publicDoc ||
+    (linkUnavailable && path.startsWith("/d/"))
+  )
     return (
-      <div className="public-page" onClick={followInternalLink}>
-        <header>
-          <Brand onHome={goHome} />
-          {!authed && (
+      <VisitorPage
+        onClick={followInternalLink}
+        onHome={goHome}
+        action={
+          !authed && (
             <button
+              type="button"
               className="secondary"
               disabled={busy}
               onClick={() => run(login)}
             >
-              Sign in
+              {busy ? "Signing in…" : "Sign in"}
             </button>
-          )}
-        </header>
-        {message}
-        {linkLoading ? (
-          <p>Opening page…</p>
-        ) : (
-          publicDoc && (
-            <article className="document">
-              <p className="eyebrow">Public page</p>
-              <h1>{publicDoc.title}</h1>
-              <p className="muted">Updated {shortDate(publicDoc.updatedAt)}</p>
-              <Content>{publicDoc.content}</Content>
-            </article>
           )
+        }
+      >
+        {linkLoading ? (
+          <p className="loading-message" role="status">
+            Opening page…
+          </p>
+        ) : publicDoc ? (
+          <article className="document public-document">
+            {message}
+            <header className="public-document-heading">
+              <p className="public-document-label">
+                <Globe size={15} aria-hidden="true" /> Public page
+              </p>
+              <h1>{publicDoc.title}</h1>
+              <p className="byline">
+                Updated{" "}
+                <time dateTime={publicDoc.updatedAt}>
+                  {shortDate(publicDoc.updatedAt)}
+                </time>
+              </p>
+            </header>
+            <div className="document-reading">
+              <Content>{publicDoc.content}</Content>
+            </div>
+          </article>
+        ) : (
+          <EmptyState icon={FileText} title="Page unavailable" heading="h1">
+            {message}
+          </EmptyState>
         )}
-      </div>
+      </VisitorPage>
     );
   if (!authed)
     return (
-      <div className="welcome">
-        <Brand />
-        <div className="eyebrow">A little less overhead.</div>
-        <h1>
-          Room to think.
-          <br />
-          Space to ship.
-        </h1>
-        <p>
-          Your team’s documentation and work, together.
-          <br />
-          Sign in to open your projects.
-        </p>
-        {message}
-        <button className="primary" disabled={busy} onClick={() => run(login)}>
-          Sign in with ejtbrown.com <ArrowUpRight size={17} />
-        </button>
-      </div>
+      <VisitorPage centered>
+        <section className="sign-in-card" aria-labelledby="sign-in-title">
+          <span className="empty-state-icon">
+            <LogIn size={22} aria-hidden="true" />
+          </span>
+          <h1 id="sign-in-title">Sign in to DNT</h1>
+          <p>Open your projects, tasks, and documentation.</p>
+          {message}
+          <button
+            type="button"
+            className="primary"
+            disabled={busy}
+            onClick={() => run(login)}
+          >
+            {busy ? "Signing in…" : "Sign in with ejtbrown.com"}
+            <ArrowUpRight size={17} aria-hidden="true" />
+          </button>
+        </section>
+      </VisitorPage>
     );
   return (
     <div className="shell" onClick={followInternalLink}>
       <aside className="sidebar">
-        <Brand onHome={goHome} />
-        <div className="workspace-label">
-          WORKSPACE <span className="tiny-dot" />
+        <div className="sidebar-header">
+          <Brand onHome={goHome} />
+          <button
+            ref={navigationToggle}
+            type="button"
+            className="sidebar-toggle"
+            aria-label="Workspace navigation"
+            aria-expanded={navigationOpen}
+            aria-controls="workspace-navigation"
+            onClick={() => setNavigationOpen(!navigationOpen)}
+          >
+            {navigationOpen ? <X size={21} /> : <Menu size={21} />}
+          </button>
         </div>
+        <div className="workspace-label">Current project</div>
         <ProjectPicker
           projects={projects}
           value={slug}
@@ -672,104 +824,126 @@ function App({
             setShowDependencies(false);
           }}
         />
-        {me?.canCreateProject && (
-          <button
-            className="quiet new-project"
-            onClick={() => setModal("project")}
-          >
-            <Plus size={15} /> New project
-          </button>
-        )}
-        <button
-          className={showBots ? "nav-item active" : "nav-item"}
-          disabled={busy || editDoc}
-          onClick={() => {
-            navigate("/");
-            setShowBots(true);
+        <div
+          id="workspace-navigation"
+          className={
+            navigationOpen
+              ? "sidebar-navigation expanded"
+              : "sidebar-navigation"
+          }
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && navigationOpen) closeNavigation();
           }}
         >
-          <Users size={18} /> Bots
-        </button>
-        <button
-          className="quiet dependency-view-button"
-          disabled={!slug || busy || editDoc || loading}
-          onClick={() => setShowDependencies(true)}
-        >
-          <ListTree size={15} /> Dependency View
-        </button>
-        <div className="nav-label">PROJECT</div>
-        <nav>
-          {(
-            [
-              "Board",
-              "Planning",
-              "Documentation",
-              "Repos",
-              ...(role === "Administrator" ? ["Members", "Activity"] : []),
-            ] as Tab[]
-          ).map((t) => {
-            const Icon = {
-              Board: LayoutGrid,
-              Planning: ListTree,
-              Documentation: BookOpen,
-              Repos: GitBranch,
-              Members: Users,
-              Activity: History,
-            }[t];
-            return (
-              <button
-                disabled={!slug || busy || editDoc}
-                className={
-                  !showBots && tab === t ? "nav-item active" : "nav-item"
-                }
-                key={t}
-                onClick={() => {
-                  navigate("/");
-                  setShowBots(false);
-                  setTab(t);
-                  setSearch("");
-                }}
-              >
-                <Icon size={18} />
-                {t}
-                {t === "Board" && <span>{total}</span>}
-              </button>
-            );
-          })}
-        </nav>
-        {!!deletedProjects.length && (
-          <details className="deleted-projects">
-            <summary>Deleted projects</summary>
-            {deletedProjects.map((p) => (
-              <button
-                className="quiet"
-                key={p.project}
-                onClick={() => setDeletedProject(p.project)}
-              >
-                Check {p.project} deletion
-              </button>
-            ))}
-          </details>
-        )}
-        <div className="sidebar-bottom">
-          <div className="connection">
-            <span className="tiny-dot" />
-            {local ? "Local development" : "Connected to your workspace"}
-          </div>
-          <div className="identity">
-            <div className="avatar">{role[0]}</div>
-            <div>
-              <strong>{role}</strong>
-              <small>{slug || "No project selected"}</small>
-            </div>
+          <nav aria-label="Project sections">
+            {(
+              [
+                "Board",
+                "Planning",
+                "Documentation",
+                "Repos",
+                ...(role === "Administrator" ? ["Members", "Activity"] : []),
+              ] as Tab[]
+            ).map((t) => {
+              const Icon = {
+                Board: LayoutGrid,
+                Planning: ListTree,
+                Documentation: BookOpen,
+                Repos: GitBranch,
+                Members: Users,
+                Activity: History,
+              }[t];
+              return (
+                <button
+                  disabled={!slug || busy || editDoc}
+                  className={
+                    !showBots && tab === t ? "nav-item active" : "nav-item"
+                  }
+                  key={t}
+                  aria-current={!showBots && tab === t ? "page" : undefined}
+                  onClick={() => {
+                    closeNavigation();
+                    navigate("/");
+                    setShowBots(false);
+                    setTab(t);
+                    setSearch("");
+                  }}
+                >
+                  <Icon size={18} />
+                  {t}
+                  {t === "Board" && <span>{total}</span>}
+                </button>
+              );
+            })}
+          </nav>
+          <div className="nav-label">Workspace</div>
+          <button
+            className={showBots ? "nav-item active" : "nav-item"}
+            disabled={busy || editDoc}
+            aria-current={showBots ? "page" : undefined}
+            onClick={() => {
+              closeNavigation();
+              navigate("/");
+              setShowBots(true);
+            }}
+          >
+            <Users size={17} /> Bots
+          </button>
+          <button
+            className="nav-item dependency-view-button"
+            disabled={!slug || busy || editDoc || loading}
+            onClick={() => {
+              closeNavigation();
+              setShowDependencies(true);
+            }}
+          >
+            <ListTree size={17} /> Dependency View
+          </button>
+          {me?.canCreateProject && (
             <button
-              className="icon"
-              title="Sign out"
-              aria-label="Sign out"
-              onClick={logout}
+              className="nav-item new-project"
+              onClick={() => {
+                closeNavigation();
+                setModal("project");
+              }}
             >
-              <LogOut size={17} />
+              <Plus size={17} /> New project
             </button>
+          )}
+          {!!deletedProjects.length && (
+            <details className="deleted-projects">
+              <summary>Deleted projects</summary>
+              {deletedProjects.map((p) => (
+                <button
+                  className="quiet"
+                  key={p.project}
+                  onClick={() => setDeletedProject(p.project)}
+                >
+                  Check {p.project} deletion
+                </button>
+              ))}
+            </details>
+          )}
+          <div className="sidebar-bottom">
+            <div className="connection">
+              <span className="tiny-dot" />
+              {local ? "Local development" : "Connected to your workspace"}
+            </div>
+            <div className="identity">
+              <div className="avatar">{role[0]}</div>
+              <div>
+                <strong>{role}</strong>
+                <small>{slug || "No project selected"}</small>
+              </div>
+              <button
+                className="icon"
+                title="Sign out"
+                aria-label="Sign out"
+                onClick={logout}
+              >
+                <LogOut size={17} />
+              </button>
+            </div>
           </div>
         </div>
       </aside>
@@ -791,8 +965,13 @@ function App({
             <Code2 size={16} /> API reference <ArrowUpRight size={13} />
           </a>
         </header>
-        <div className="page">
+        <div className={`page ${pageClass}`.trimEnd()}>
           {message}
+          {openingItem && (
+            <span className="sr-only" role="status">
+              Opening work item…
+            </span>
+          )}
           {showBots && me ? (
             <BotsPage
               admin={me.isDntAdmin}
@@ -800,336 +979,340 @@ function App({
               projects={projects}
             />
           ) : !project ? (
-            <div className="empty hero-empty">
-              <img
-                className="app-mark"
-                src="/brand/dnt-logo.png"
-                alt=""
-                width={601}
-                height={411}
-              />
-              <h1>A home for your next idea.</h1>
-              <p>
-                {me?.canCreateProject
-                  ? "Create a project to start organizing documentation and work."
-                  : "Ask a project administrator to add your identity to a project."}
-              </p>
+            <EmptyState
+              icon={FolderOpen}
+              title={
+                me?.canCreateProject
+                  ? "No projects yet"
+                  : "No projects available"
+              }
+              heading="h1"
+              description={
+                me?.canCreateProject
+                  ? "Create a project to organize your team’s work and documentation."
+                  : "Ask a project administrator to add your account."
+              }
+            >
               {me?.canCreateProject && (
-                <button className="primary" onClick={() => setModal("project")}>
-                  <Plus size={17} /> Create project
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => setModal("project")}
+                >
+                  <Plus size={17} aria-hidden="true" /> Create project
                 </button>
               )}
-              <code>{me?.principal}</code>
-            </div>
+              {!me?.canCreateProject && me?.principal && (
+                <p className="identity-note">
+                  Your identity <code>{me.principal}</code>
+                </p>
+              )}
+            </EmptyState>
           ) : (
             <>
               <div className="page-heading">
                 <div>
-                  <div className="eyebrow">
-                    {project.slug}{tab !== "Repos" && " / "}
-                    {tab === "Repos" ? null : tab === "Board"
-                      ? "MAKE PROGRESS"
-                      : tab === "Documentation"
-                        ? "SHARED KNOWLEDGE"
-                        : tab === "Planning"
-                          ? "THE BIG PICTURE"
-                          : tab === "Activity"
-                            ? "PROJECT ACTIVITY"
-                            : "PROJECT ACCESS"}
-                  </div>
                   <h1>
-                    {tab === "Repos" ? "Repositories" : tab === "Board"
-                      ? "Work board"
-                      : tab === "Planning"
-                        ? "From idea to action"
-                        : tab === "Documentation"
-                          ? "Documentation"
-                          : tab === "Activity"
-                            ? "Project activity"
-                            : "Project members"}
+                    {tab === "Repos"
+                      ? "Repositories"
+                      : tab === "Board"
+                        ? "Work board"
+                        : tab === "Planning"
+                          ? "Planning"
+                          : tab === "Documentation"
+                            ? "Documentation"
+                            : tab === "Activity"
+                              ? "Project activity"
+                              : "Project members"}
                   </h1>
-                  {tab !== "Repos" && <p>
-                    {tab === "Board"
-                      ? "A clear view of what’s next, what’s moving, and what needs you."
-                      : tab === "Planning"
-                        ? "Connect the everyday work to the things you want to achieve."
-                        : tab === "Documentation"
-                          ? "Give your team and agents the context they need."
-                          : tab === "Activity"
-                            ? "Who changed what, including work done through agents."
-                            : "The right people and agents, with the right access."}
-                  </p>}
                 </div>
-                {tab !== "Activity" && tab !== "Repos" && canWrite && (
-                  <button
-                    className="primary"
-                    disabled={busy || loading}
-                    onClick={() =>
-                      tab === "Documentation"
-                        ? setModal("doc")
+                {tab !== "Activity" &&
+                  tab !== "Repos" &&
+                  canWrite &&
+                  (loading || (!emptyWork && !emptyGuide)) && (
+                    <button
+                      className="primary"
+                      disabled={busy || loading}
+                      onClick={() =>
+                        tab === "Documentation"
+                          ? setModal("doc")
+                          : tab === "Members"
+                            ? setModal("member")
+                            : newItem()
+                      }
+                    >
+                      <Plus size={17} />
+                      {tab === "Documentation"
+                        ? "New page"
                         : tab === "Members"
-                          ? setModal("member")
-                          : newItem()
-                    }
-                  >
-                    <Plus size={17} />
-                    {tab === "Documentation"
-                      ? "New page"
-                      : tab === "Members"
-                        ? "Add member"
-                        : "New work item"}
-                  </button>
-                )}
+                          ? "Add member"
+                          : "New work item"}
+                    </button>
+                  )}
               </div>
               {(tab === "Board" || tab === "Planning") && (
                 <>
-                  <div className="summary">
-                    <div>
-                      <span className="summary-number">{total}</span>
-                      <span>Total tasks</span>
-                    </div>
-                    <div>
-                      <span className="summary-number">
-                        {items.filter((i) => i.state === "Implement").length}
-                      </span>
-                      <span>Ready to implement</span>
-                    </div>
-                    <div>
-                      <span className="summary-number attention-number">
-                        {
-                          items.filter((i) => i.state === "Needs Attention")
-                            .length
-                        }
-                      </span>
-                      <span>Need attention</span>
-                    </div>
-                    <div className="progress-summary">
+                  {total > 0 && (
+                    <div className="summary">
+                      <div>
+                        <span className="summary-number">{total}</span>
+                        <span>Total tasks</span>
+                      </div>
                       <div>
                         <span className="summary-number">
-                          {total ? Math.round((done / total) * 100) : 0}%
+                          {
+                            projectTasks.filter((i) => i.state === "Implement")
+                              .length
+                          }
                         </span>
-                        <span>Complete</span>
+                        <span>Implement</span>
                       </div>
-                      <div className="progress-track">
-                        <span
-                          style={{
-                            width: `${total ? (done / total) * 100 : 0}%`,
-                          }}
-                        />
+                      <div>
+                        <span className="summary-number attention-number">
+                          {
+                            projectTasks.filter(
+                              (i) => i.state === "Needs Attention",
+                            ).length
+                          }
+                        </span>
+                        <span>Need attention</span>
+                      </div>
+                      <div className="progress-summary">
+                        <div>
+                          <span className="summary-number">{completion}%</span>
+                          <span>Complete</span>
+                        </div>
+                        <div className="progress-track" aria-hidden="true">
+                          <span style={{ width: `${completion}%` }} />
+                        </div>
                       </div>
                     </div>
-                  </div>
+                  )}
                   <div className="toolbar">
-                    <div className="segmented">
+                    <div
+                      className="segmented"
+                      role="group"
+                      aria-label="Work view"
+                    >
                       <button
                         className={tab === "Board" ? "selected" : ""}
+                        aria-pressed={tab === "Board"}
                         onClick={() => setTab("Board")}
                       >
                         <LayoutGrid size={15} /> Board
                       </button>
                       <button
                         className={tab === "Planning" ? "selected" : ""}
+                        aria-pressed={tab === "Planning"}
                         onClick={() => setTab("Planning")}
                       >
                         <ListTree size={15} /> Hierarchy
                       </button>
                     </div>
-                    <label className="search">
-                      <Search size={16} />
-                      <input
-                        aria-label="Find work items"
-                        placeholder="Find a work item…"
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                      />
-                      <span>{filtered.length}</span>
-                    </label>
+                    {(tab === "Board"
+                      ? total > 0 || query
+                      : items.length > 0 || query) && (
+                      <label className="search">
+                        <Search size={16} />
+                        <input
+                          ref={searchInput}
+                          aria-label="Find work items"
+                          placeholder={
+                            tab === "Board" ? "Search tasks" : "Search plan"
+                          }
+                          value={search}
+                          onChange={(e) => setSearch(e.target.value)}
+                        />
+                        {query && (
+                          <span aria-live="polite" aria-atomic="true">
+                            {matchCount}{" "}
+                            {matchCount === 1 ? "match" : "matches"}
+                          </span>
+                        )}
+                      </label>
+                    )}
                   </div>
                 </>
               )}
               {loading ? (
-                <div className="empty">Loading project…</div>
+                <p className="loading-message" role="status">
+                  Loading project…
+                </p>
               ) : tab === "Board" ? (
-                <>
-                  <div className="board">
-                    {states.map((state) => (
-                      <section
-                        key={state}
-                        className={`column ${stateClass(state)}`}
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          const item = items.find(
-                            (i) =>
-                              i.id === e.dataTransfer.getData("text/plain"),
-                          );
-                          if (canWrite && item && item.state !== state && !busy)
-                            move(item, state);
-                        }}
-                      >
-                        <div className="column-heading">
-                          <span className="status-dot" />
-                          <h2>{state}</h2>
-                          <span className="count">
-                            {tasks.filter((i) => i.state === state).length}
-                          </span>
-                        </div>
-                        <div className="cards">
-                          {tasks
-                            .filter((i) => i.state === state)
-                            .map((item) => (
-                              <button
-                                key={item.id}
-                                className="task-card"
-                                draggable={canWrite && !busy}
-                                onDragStart={(e) => {
-                                  e.dataTransfer.effectAllowed = "move";
-                                  e.dataTransfer.setData("text/plain", item.id);
-                                }}
-                                onClick={() => {
-                                  navigate(itemLink(item.id));
-                                }}
-                              >
-                                <div className="card-top">
-                                  <span>{item.id}</span>
-                                  <ArrowUpRight size={14} />
-                                </div>
-                                <h3>{item.title}</h3>
-                                <div className="card-parent">
-                                  <Layers size={12} />
-                                  {items.find((i) => i.id === item.parentId)
-                                    ?.title ?? item.parentId}
-                                </div>
-                                <div className="card-footer">
-                                  <span>
-                                    {item.dueDate
-                                      ? `Due ${item.dueDate}`
-                                      : shortDate(item.updatedAt)}
-                                  </span>
-                                  <span className="assignee">
-                                    {item.assignee ? "Assigned" : "Unassigned"}
-                                  </span>
-                                </div>
-                              </button>
-                            ))}
-                          {!tasks.some((i) => i.state === state) && (
-                            <div className="column-empty">
-                              {state === "Concept"
-                                ? "Every idea starts here"
-                                : state === "Done"
-                                  ? "Good work lands here"
-                                  : "Nothing here yet"}
-                            </div>
-                          )}
-                        </div>
-                      </section>
-                    ))}
-                  </div>
-                  <div className="board-note">
-                    <Circle size={12} />{" "}
-                    {canWrite
-                      ? "Drag a task to change its state, or open it to edit."
-                      : "Open a task to read its details and history."}
-                  </div>
-                </>
-              ) : tab === "Planning" ? (
-                <div className="hierarchy">
-                  {items
-                    .filter((i) => i.kind === "Initiative")
-                    .map((initiative) => (
-                      <details key={initiative.id} open>
-                        <summary>
-                          <Layers size={17} />
-                          <span className="item-id">{initiative.id}</span>
-                          <strong>{initiative.title}</strong>
-                          <span
-                            className={`state-pill ${stateClass(initiative.state ?? "Concept")}`}
-                            title="Derived from descendant Tasks"
-                          >
-                            {initiative.state ?? "Concept"}
-                          </span>
-                          <button
-                            className="quiet"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              navigate(itemLink(initiative.id));
-                            }}
-                          >
-                            Edit
-                          </button>
-                        </summary>
-                        {items
-                          .filter((e) => e.parentId === initiative.id)
-                          .map((epic) => (
-                            <details className="epic" key={epic.id} open>
-                              <summary>
-                                <ListTree size={16} />
-                                <span className="item-id">{epic.id}</span>
-                                <strong>{epic.title}</strong>
-                                <span
-                                  className={`state-pill ${stateClass(epic.state ?? "Concept")}`}
-                                  title="Derived from descendant Tasks"
-                                >
-                                  {epic.state ?? "Concept"}
-                                </span>
-                                <button
-                                  className="quiet"
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    navigate(itemLink(epic.id));
-                                  }}
-                                >
-                                  Edit
-                                </button>
-                              </summary>
-                              {filtered
-                                .filter((t) => t.parentId === epic.id)
-                                .map((task) => (
-                                  <button
-                                    className="hierarchy-task"
-                                    key={task.id}
-                                    onClick={() => {
-                                      navigate(itemLink(task.id));
-                                    }}
-                                  >
-                                    <Circle size={14} />
-                                    <span className="item-id">{task.id}</span>
-                                    <span>{task.title}</span>
-                                    <span
-                                      className={`state-pill ${stateClass(task.state!)}`}
-                                    >
-                                      {task.state}
-                                    </span>
-                                  </button>
-                                ))}
-                            </details>
-                          ))}
-                      </details>
-                    ))}
-                  {!items.length && (
-                    <div className="empty">
-                      <Layers size={28} />
-                      <h2>Start with an initiative</h2>
-                      <p>
-                        Add an initiative, organize it into epics, then create
-                        tasks.
-                      </p>
+                tasks.length === 0 ? (
+                  <EmptyState
+                    icon={query ? Search : LayoutGrid}
+                    title={query ? "No matching tasks" : "No tasks yet"}
+                    description={
+                      query
+                        ? "Search by task title or ID."
+                        : !canWrite
+                          ? "Tasks will appear here as work is added to this project."
+                          : items.length
+                            ? "Add a task under an epic to start using the board."
+                            : "Start with an initiative, then add epics and tasks."
+                    }
+                  >
+                    {query ? (
                       <button
                         className="secondary"
-                        disabled={!canWrite}
-                        onClick={newItem}
+                        type="button"
+                        onClick={clearWorkSearch}
                       >
-                        Create your first initiative
+                        Clear search
                       </button>
+                    ) : (
+                      canWrite && (
+                        <button
+                          className="primary"
+                          type="button"
+                          onClick={newItem}
+                          disabled={busy}
+                        >
+                          <Plus size={17} aria-hidden="true" /> New work item
+                        </button>
+                      )
+                    )}
+                  </EmptyState>
+                ) : (
+                  <>
+                    <div className="board">
+                      {states.map((state) => {
+                        const columnTasks = tasks.filter(
+                          (item) => item.state === state,
+                        );
+                        const StateIcon = stateIcons[state];
+                        return (
+                          <section
+                            key={state}
+                            className={`column ${stateClass(state)}`}
+                            aria-labelledby={`column-${stateClass(state)}`}
+                            onDragOver={(e) => e.preventDefault()}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              const item = items.find(
+                                (i) =>
+                                  i.id === e.dataTransfer.getData("text/plain"),
+                              );
+                              if (
+                                canWrite &&
+                                item &&
+                                item.state !== state &&
+                                !busy
+                              )
+                                move(item, state);
+                            }}
+                          >
+                            <div className="column-heading">
+                              <StateIcon aria-hidden="true" size={16} />
+                              <h2 id={`column-${stateClass(state)}`}>
+                                {state}
+                              </h2>
+                              <span
+                                className="count"
+                                aria-label={`${columnTasks.length} tasks`}
+                              >
+                                {columnTasks.length}
+                              </span>
+                            </div>
+                            <div className="cards">
+                              {columnTasks.map((item) => (
+                                <button
+                                  key={item.id}
+                                  className="task-card"
+                                  draggable={canWrite && !busy}
+                                  onDragStart={(e) => {
+                                    e.dataTransfer.effectAllowed = "move";
+                                    e.dataTransfer.setData(
+                                      "text/plain",
+                                      item.id,
+                                    );
+                                  }}
+                                  onClick={() => {
+                                    navigate(itemLink(item.id));
+                                  }}
+                                >
+                                  <div className="card-top">
+                                    <span>{item.id}</span>
+                                    <ArrowUpRight
+                                      size={14}
+                                      aria-hidden="true"
+                                    />
+                                  </div>
+                                  <h3>{item.title}</h3>
+                                  <div className="card-parent">
+                                    <Layers size={13} aria-hidden="true" />
+                                    <span>
+                                      {items.find((i) => i.id === item.parentId)
+                                        ?.title ?? item.parentId}
+                                    </span>
+                                  </div>
+                                  <div className="card-footer">
+                                    {item.dueDate && (
+                                      <span>
+                                        <CalendarDays
+                                          size={13}
+                                          aria-hidden="true"
+                                        />
+                                        <time
+                                          dateTime={item.dueDate}
+                                          title={item.dueDate}
+                                        >
+                                          Due{" "}
+                                          {calendarDate.format(
+                                            new Date(item.dueDate),
+                                          )}
+                                        </time>
+                                      </span>
+                                    )}
+                                    <span>
+                                      <UserRound size={13} aria-hidden="true" />
+                                      {item.assignee
+                                        ? "Assigned"
+                                        : "Unassigned"}
+                                    </span>
+                                  </div>
+                                </button>
+                              ))}
+                              {!columnTasks.length && (
+                                <div className="column-empty">
+                                  {query ? "No matches" : "No tasks"}
+                                </div>
+                              )}
+                            </div>
+                          </section>
+                        );
+                      })}
                     </div>
-                  )}
-                </div>
+                    <div className="board-note">
+                      <Circle size={12} />{" "}
+                      {canWrite
+                        ? "Drag a task to change its state, or open it to edit."
+                        : "Open a task to read its details and history."}
+                    </div>
+                  </>
+                )
+              ) : tab === "Planning" ? (
+                <PlanningHierarchy
+                  items={items}
+                  matches={filtered}
+                  query={query}
+                  canWrite={canWrite}
+                  openItem={(item) => navigate(itemLink(item.id))}
+                  newItem={newItem}
+                  clearSearch={clearWorkSearch}
+                />
               ) : tab === "Documentation" ? (
                 <>
-                  <div className="tree-tabs">
+                  <div
+                    className="segmented tree-tabs"
+                    role="group"
+                    aria-label="Documentation guide"
+                  >
                     {roles.map((t) => (
                       <button
                         className={tree === t ? "selected" : ""}
+                        aria-pressed={tree === t}
                         key={t}
                         disabled={busy || editDoc}
                         onClick={() => {
@@ -1137,33 +1320,71 @@ function App({
                           setTree(t);
                         }}
                       >
-                        <BookOpen size={15} />
                         {t}
                       </button>
                     ))}
                   </div>
-                  <div className="docs-layout">
-                    <aside className="doc-nav">
-                      <div className="nav-label">
-                        {tree.toUpperCase()} GUIDE
-                      </div>
-                      <DocTree
-                        documents={currentDocumentTree(docs)}
-                        disabled={busy || editDoc}
-                        selected={
-                          selectedDoc &&
-                          (archiveParent(selectedDoc, docs)?.id ??
-                            selectedDoc.id)
+                  <div
+                    className={
+                      docs.length
+                        ? "docs-layout"
+                        : "docs-layout docs-layout-single"
+                    }
+                  >
+                    {docs.length > 0 && (
+                      <aside
+                        className={
+                          selectedDoc ? "doc-nav has-selection" : "doc-nav"
                         }
-                        select={(doc) => {
-                          setDocumentView(undefined);
-                          setDocumentReadGeneration((n) => n + 1);
-                          navigate(documentLink(doc.tree, doc.id));
-                        }}
-                      />
-                      {!docs.length && <p className="muted">No pages yet.</p>}
-                    </aside>
-                    <article className="document">
+                        aria-label={`${tree} guide pages`}
+                      >
+                        <h2>Pages</h2>
+                        {selectedDoc && (
+                          <button
+                            type="button"
+                            className="doc-pages-toggle"
+                            aria-controls="doc-page-list"
+                            aria-expanded={docPagesOpen}
+                            onClick={() => setDocPagesOpen(!docPagesOpen)}
+                          >
+                            <BookOpen size={16} aria-hidden="true" /> Pages
+                            <ChevronDown size={16} aria-hidden="true" />
+                          </button>
+                        )}
+                        <div
+                          id="doc-page-list"
+                          className={
+                            docPagesOpen
+                              ? "doc-page-list expanded"
+                              : "doc-page-list"
+                          }
+                        >
+                          <DocTree
+                            documents={currentDocumentTree(docs)}
+                            disabled={busy || editDoc}
+                            selected={
+                              selectedDoc &&
+                              (archiveParent(selectedDoc, docs)?.id ??
+                                selectedDoc.id)
+                            }
+                            select={(doc) => {
+                              if (doc.id !== selectedDoc?.id) {
+                                setDocPagesOpen(false);
+                                setDocSharingOpen(false);
+                              }
+                              setDocumentView(undefined);
+                              setDocumentReadGeneration((n) => n + 1);
+                              navigate(documentLink(doc.tree, doc.id));
+                            }}
+                          />
+                        </div>
+                      </aside>
+                    )}
+                    <article
+                      className={
+                        emptyGuide ? "document document-empty" : "document"
+                      }
+                    >
                       {selectedDoc ? (
                         editDoc ? (
                           <DocForm
@@ -1205,35 +1426,22 @@ function App({
                           />
                         ) : (
                           <>
-                            <div className="doc-actions">
-                              <span>
-                                Updated {shortDate(selectedDoc.updatedAt)} ·
-                                Revision {selectedDoc.version}
-                              </span>
-                              <button
-                                className="quiet"
-                                onClick={() =>
-                                  run(async () => {
-                                    setRevisions(
-                                      await all(
-                                        `/projects/${slug}/docs/${tree}/${selectedDoc.id}/revisions`,
-                                      ),
-                                    );
-                                    setModal("history");
-                                  })
-                                }
-                              >
-                                <History size={16} /> History
-                              </button>
-                              <DocumentVersions
-                                key={`${selectedDoc.id}:${selectedDoc.version}:${documentReadGeneration}`}
-                                document={selectedDoc}
-                                documents={docs}
-                                navigate={(doc) =>
-                                  navigate(documentLink(doc.tree, doc.id))
-                                }
-                                onView={setDocumentView}
-                              />
+                            <header className="document-heading">
+                              <div>
+                                <h2>
+                                  {displayedDoc?.title ?? selectedDoc.title}
+                                </h2>
+                                {displayedDoc && (
+                                  <p className="byline">
+                                    Updated {shortDate(displayedDoc.updatedAt)}{" "}
+                                    by{" "}
+                                    <Byline
+                                      attribution={displayedDoc.attribution}
+                                      principal={displayedDoc.updatedBy}
+                                    />
+                                  </p>
+                                )}
+                              </div>
                               <button
                                 className="secondary"
                                 disabled={
@@ -1243,104 +1451,167 @@ function App({
                                 }
                                 onClick={() => setEditDoc(true)}
                               >
-                                Edit page
+                                <Pencil size={15} aria-hidden="true" /> Edit
+                                page
                               </button>
-                              <button
-                                className="secondary danger"
-                                disabled={
-                                  busy ||
-                                  !canWrite ||
-                                  activeDocumentView?.historical
-                                }
-                                onClick={() => {
-                                  if (
-                                    !confirm(
-                                      `Are you sure you want to delete “${selectedDoc.title}”? Its direct link and public access will stop working.`,
-                                    )
-                                  )
-                                    return;
-                                  run(async () => {
-                                    await api(
-                                      `/projects/${slug}/docs/${tree}/${selectedDoc.id}`,
-                                      "DELETE",
-                                      undefined,
-                                      selectedDoc.version,
-                                    );
-                                    navigate("/");
-                                    setSelectedDoc(undefined);
-                                    await refresh();
-                                  });
-                                }}
-                              >
-                                <Trash2 size={16} /> Delete page
-                              </button>
-                            </div>
-                            <div className="page-sharing">
-                              <a
-                                href={documentLink(
-                                  selectedDoc.tree,
-                                  selectedDoc.id,
-                                )}
-                                onClick={(e) => {
-                                  if (
-                                    !e.ctrlKey &&
-                                    !e.metaKey &&
-                                    !e.shiftKey &&
-                                    !e.altKey
-                                  )
-                                    e.preventDefault();
-                                }}
-                              >
-                                <LinkIcon size={15} /> Direct link
-                              </a>
-                              <DocumentCopyActions
-                                key={`${selectedDoc.tree}:${selectedDoc.id}:${selectedDoc.version}:${activeDocumentView?.historical ?? false}`}
-                                href={documentLink(selectedDoc.tree, selectedDoc.id)}
-                                markdown={activeDocumentView?.historical ? undefined : displayedDoc?.content}
-                                title={activeDocumentView?.historical ? undefined : displayedDoc?.title}
-                              />
-                              <label className="checkbox-label">
-                                <input
-                                  type="checkbox"
-                                  checked={selectedDoc.public}
+                            </header>
+                            <div className="document-controls">
+                              <div className="doc-actions">
+                                <DocumentVersions
+                                  key={`${selectedDoc.id}:${selectedDoc.version}:${documentReadGeneration}`}
+                                  document={selectedDoc}
+                                  documents={docs}
+                                  navigate={(doc) =>
+                                    navigate(documentLink(doc.tree, doc.id))
+                                  }
+                                  onView={setDocumentView}
+                                />
+                                <button
+                                  className="secondary"
+                                  onClick={() =>
+                                    run(async () => {
+                                      setRevisions(
+                                        await all(
+                                          `/projects/${slug}/docs/${tree}/${selectedDoc.id}/revisions`,
+                                        ),
+                                      );
+                                      setModal("history");
+                                    })
+                                  }
+                                >
+                                  <History size={16} /> History
+                                </button>
+                                <button
+                                  className="secondary danger"
                                   disabled={
                                     busy ||
                                     !canWrite ||
                                     activeDocumentView?.historical
                                   }
-                                  onChange={(e) => {
-                                    const isPublic = e.target.checked;
-                                    const original = selectedDoc;
-                                    setSelectedDoc({
-                                      ...original,
-                                      public: isPublic,
-                                    });
+                                  onClick={() => {
+                                    if (
+                                      !confirm(
+                                        `Are you sure you want to delete “${selectedDoc.title}”? Its direct link and public access will stop working.`,
+                                      )
+                                    )
+                                      return;
                                     run(async () => {
-                                      let updated: Document;
-                                      try {
-                                        updated = await api<Document>(
-                                          `/projects/${slug}/docs/${tree}/${selectedDoc.id}`,
-                                          "PATCH",
-                                          { public: isPublic },
-                                          selectedDoc.version,
-                                        );
-                                      } catch (e) {
-                                        setSelectedDoc(original);
-                                        throw e;
-                                      }
-                                      setSelectedDoc({
-                                        ...updated,
-                                        content: selectedDoc.content,
-                                      });
+                                      await api(
+                                        `/projects/${slug}/docs/${tree}/${selectedDoc.id}`,
+                                        "DELETE",
+                                        undefined,
+                                        selectedDoc.version,
+                                      );
+                                      navigate("/");
+                                      setSelectedDoc(undefined);
                                       await refresh();
                                     });
                                   }}
-                                />{" "}
-                                Public
-                              </label>
-                              <small>
-                                Anyone with the link can read a public page.
-                              </small>
+                                >
+                                  <Trash2 size={16} /> Delete page
+                                </button>
+                                <a
+                                  className="direct-link"
+                                  href={documentLink(
+                                    selectedDoc.tree,
+                                    selectedDoc.id,
+                                  )}
+                                  onClick={(e) => {
+                                    if (
+                                      !e.ctrlKey &&
+                                      !e.metaKey &&
+                                      !e.shiftKey &&
+                                      !e.altKey
+                                    )
+                                      e.preventDefault();
+                                  }}
+                                >
+                                  <LinkIcon size={15} /> Direct link
+                                </a>
+                                <button
+                                  type="button"
+                                  className="secondary doc-sharing-toggle"
+                                  aria-expanded={docSharingOpen}
+                                  aria-controls="doc-sharing"
+                                  onClick={() =>
+                                    setDocSharingOpen(!docSharingOpen)
+                                  }
+                                >
+                                  Sharing{" "}
+                                  <ChevronDown size={15} aria-hidden="true" />
+                                </button>
+                              </div>
+                              <div
+                                id="doc-sharing"
+                                className={
+                                  docSharingOpen
+                                    ? "page-sharing expanded"
+                                    : "page-sharing"
+                                }
+                              >
+                                <DocumentCopyActions
+                                  key={`${selectedDoc.tree}:${selectedDoc.id}:${selectedDoc.version}:${activeDocumentView?.historical ?? false}`}
+                                  href={documentLink(
+                                    selectedDoc.tree,
+                                    selectedDoc.id,
+                                  )}
+                                  markdown={
+                                    activeDocumentView?.historical
+                                      ? undefined
+                                      : displayedDoc?.content
+                                  }
+                                  title={
+                                    activeDocumentView?.historical
+                                      ? undefined
+                                      : displayedDoc?.title
+                                  }
+                                />
+                                <div className="document-visibility">
+                                  <label className="checkbox-label">
+                                    <input
+                                      type="checkbox"
+                                      aria-describedby="document-visibility-hint"
+                                      checked={selectedDoc.public}
+                                      disabled={
+                                        busy ||
+                                        !canWrite ||
+                                        activeDocumentView?.historical
+                                      }
+                                      onChange={(e) => {
+                                        const isPublic = e.target.checked;
+                                        const original = selectedDoc;
+                                        setSelectedDoc({
+                                          ...original,
+                                          public: isPublic,
+                                        });
+                                        run(async () => {
+                                          let updated: Document;
+                                          try {
+                                            updated = await api<Document>(
+                                              `/projects/${slug}/docs/${tree}/${selectedDoc.id}`,
+                                              "PATCH",
+                                              { public: isPublic },
+                                              selectedDoc.version,
+                                            );
+                                          } catch (e) {
+                                            setSelectedDoc(original);
+                                            throw e;
+                                          }
+                                          setSelectedDoc({
+                                            ...updated,
+                                            content: selectedDoc.content,
+                                          });
+                                          await refresh();
+                                        });
+                                      }}
+                                    />{" "}
+                                    Public
+                                  </label>
+                                  <small id="document-visibility-hint">
+                                    Anyone with the link can read a public page.
+                                  </small>
+                                </div>
+                              </div>
                             </div>
                             {activeDocumentView?.historical && (
                               <p className="historical-notice">
@@ -1356,37 +1627,41 @@ function App({
                               </p>
                             ) : (
                               displayedDoc && (
-                                <>
-                                  <h1>{displayedDoc.title}</h1>
-                                  <p className="byline">
-                                    Updated {shortDate(displayedDoc.updatedAt)}{" "}
-                                    by{" "}
-                                    <Byline
-                                      attribution={displayedDoc.attribution}
-                                      principal={displayedDoc.updatedBy}
-                                    />
-                                  </p>
+                                <div className="document-reading">
                                   <Content>{displayedDoc.content}</Content>
-                                </>
+                                </div>
                               )
                             )}
                           </>
                         )
                       ) : (
-                        <div className="empty">
-                          <BookOpen size={32} />
-                          <h2>Make knowledge easy to find.</h2>
-                          <p>
-                            Choose a page, or add the first page to this guide.
-                          </p>
-                          <button
-                            className="secondary"
-                            onClick={() => setModal("doc")}
-                            disabled={!canWrite}
-                          >
-                            <Plus size={16} /> New page
-                          </button>
-                        </div>
+                        <EmptyState
+                          icon={BookOpen}
+                          title={
+                            docs.length
+                              ? "Choose a page to read"
+                              : "No pages yet"
+                          }
+                          description={
+                            docs.length
+                              ? undefined
+                              : canWrite
+                                ? "Add a page to this guide for your team."
+                                : "Project documentation will appear here as pages are added."
+                          }
+                          inset={!emptyGuide}
+                        >
+                          {!docs.length && canWrite && (
+                            <button
+                              className="primary"
+                              type="button"
+                              onClick={() => setModal("doc")}
+                              disabled={busy}
+                            >
+                              <Plus size={16} aria-hidden="true" /> New page
+                            </button>
+                          )}
+                        </EmptyState>
                       )}
                     </article>
                   </div>
@@ -1394,103 +1669,142 @@ function App({
               ) : tab === "Activity" ? (
                 <ProjectActivity key={slug} project={slug} />
               ) : tab === "Repos" ? (
-                <ProjectRepos key={slug} project={slug} canManage={role === "Administrator" && !!me?.isDntAdmin} />
+                <ProjectRepos
+                  key={slug}
+                  project={slug}
+                  canManage={role === "Administrator" && !!me?.isDntAdmin}
+                />
               ) : (
                 <>
-                  <div className="member-info">
-                    <Settings2 size={19} />
-                    <p>
-                      Users have read-only access. Maintainers create, update
-                      and delete documents and tasks across all documentation
-                      trees. Administrators also manage project access.
-                    </p>
-                  </div>
-                  <ProjectGroups
-                    key={slug}
-                    project={slug}
-                    revision={JSON.stringify(
-                      members.map((m) => [m.principal, m.version]),
-                    )}
-                    onDelete={
-                      me?.isDntAdmin
-                        ? async () => {
-                            setDeletedProject(slug);
-                            setTab("Board");
-                            await loadProjects();
-                          }
-                        : undefined
-                    }
-                  />
-                  {me?.isDntAdmin && <ProjectSlackChannels key={slug} project={slug} />}
-                  <div className="member-list">
-                    {members.map((member) => (
-                      <div key={member.principal}>
-                        <div className="avatar">
-                          {member.principal.startsWith("iam:") ? "AI" : "U"}
-                        </div>
-                        <div className="member-identity">
-                          <bdi>{member.name ?? member.principal}</bdi>
-                          {member.email && <small>{member.email}</small>}
-                          <code>{member.principal}</code>
-                        </div>
-                        <select
-                          aria-label={`Role for ${member.principal}`}
-                          value={member.role}
-                          disabled={busy}
-                          onChange={(e) => {
-                            const selected = e.target.value;
-                            run(async () => {
-                              await api(
-                                `/projects/${slug}/members`,
-                                "POST",
-                                { principal: member.principal, role: selected },
-                                member.version,
-                              );
-                              await loadProjects();
-                              if (member.principal === me?.principal) {
-                                setTree("User");
-                                setTab("Board");
-                              } else await refresh();
-                            });
-                          }}
-                        >
-                          {roles.map((r) => (
-                            <option key={r}>{r}</option>
-                          ))}
-                        </select>
-                        <button
-                          className="icon"
-                          aria-label={`Remove ${member.principal}`}
-                          disabled={busy}
-                          onClick={() => {
-                            if (
-                              confirm(
-                                `Remove ${member.principal} from ${slug}?`,
-                              )
-                            )
-                              run(async () => {
-                                await api(
-                                  `/projects/${slug}/members/${encodeURIComponent(member.principal)}`,
-                                  "DELETE",
-                                  undefined,
-                                  member.version,
-                                );
-                                await loadProjects();
-                                if (member.principal === me?.principal) {
-                                  setTree("User");
-                                  setTab("Board");
-                                } else await refresh();
-                              });
-                          }}
-                        >
-                          <X size={17} />
-                        </button>
+                  <div className="admin-stack">
+                    <section
+                      className="admin-panel member-directory"
+                      aria-labelledby="member-directory-heading"
+                    >
+                      <div className="admin-panel-heading">
+                        <h2 id="member-directory-heading">
+                          Members with access
+                        </h2>
+                        <span className="muted">
+                          {members.length}{" "}
+                          {members.length === 1 ? "member" : "members"}
+                        </span>
                       </div>
-                    ))}
+                      <div className="member-list">
+                        {members.map((member) => (
+                          <div key={member.principal} className="member-row">
+                            <div className="avatar" aria-hidden="true">
+                              {member.principal.startsWith("iam:") ? (
+                                "AI"
+                              ) : (
+                                <UserRound size={16} />
+                              )}
+                            </div>
+                            <div className="member-identity">
+                              <bdi>{member.name ?? member.principal}</bdi>
+                              {member.email && <small>{member.email}</small>}
+                              <code>{member.principal}</code>
+                            </div>
+                            <select
+                              aria-label={`Role for ${member.principal}`}
+                              value={member.role}
+                              disabled={busy}
+                              onChange={(e) => {
+                                const selected = e.target.value;
+                                run(async () => {
+                                  await api(
+                                    `/projects/${slug}/members`,
+                                    "POST",
+                                    {
+                                      principal: member.principal,
+                                      role: selected,
+                                    },
+                                    member.version,
+                                  );
+                                  await loadProjects();
+                                  if (member.principal === me?.principal) {
+                                    setTree("User");
+                                    setTab("Board");
+                                  } else await refresh();
+                                });
+                              }}
+                            >
+                              {roles.map((r) => (
+                                <option key={r}>{r}</option>
+                              ))}
+                            </select>
+                            <button
+                              className="icon member-remove"
+                              aria-label={`Remove ${member.principal}`}
+                              disabled={busy}
+                              onClick={() => {
+                                if (
+                                  confirm(
+                                    `Remove ${member.principal} from ${slug}?`,
+                                  )
+                                )
+                                  run(async () => {
+                                    await api(
+                                      `/projects/${slug}/members/${encodeURIComponent(member.principal)}`,
+                                      "DELETE",
+                                      undefined,
+                                      member.version,
+                                    );
+                                    await loadProjects();
+                                    if (member.principal === me?.principal) {
+                                      setTree("User");
+                                      setTab("Board");
+                                    } else await refresh();
+                                  });
+                              }}
+                            >
+                              <Trash2 size={16} aria-hidden="true" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="member-directory-footer">
+                        <details>
+                          <summary>Project roles</summary>
+                          <dl className="project-roles">
+                            <dt>User</dt>
+                            <dd>Read project tasks and documentation.</dd>
+                            <dt>Maintainer</dt>
+                            <dd>
+                              Create, edit, and delete tasks and documentation.
+                            </dd>
+                            <dt>Administrator</dt>
+                            <dd>Manage project access and review activity.</dd>
+                          </dl>
+                        </details>
+                        <p className="identity-note">
+                          Your identity: <code>{me?.principal}</code>
+                        </p>
+                      </div>
+                    </section>
+                    <ProjectGroups
+                      key={`groups:${slug}`}
+                      project={slug}
+                      revision={JSON.stringify(
+                        members.map((m) => [m.principal, m.version]),
+                      )}
+                      onDelete={
+                        me?.isDntAdmin
+                          ? async () => {
+                              setDeletedProject(slug);
+                              setTab("Board");
+                              await loadProjects();
+                            }
+                          : undefined
+                      }
+                    />
+                    {me?.isDntAdmin && (
+                      <ProjectSlackChannels
+                        key={`slack:${slug}`}
+                        project={slug}
+                      />
+                    )}
                   </div>
-                  <p className="identity-note">
-                    Your identity: <code>{me?.principal}</code>
-                  </p>
                 </>
               )}
             </>
@@ -1516,6 +1830,11 @@ function App({
       {modal && (
         <Dialog
           actionsRef={modal === "item" ? setItemHeader : undefined}
+          itemLabel={
+            modal === "item" && editItem
+              ? `${editItem.kind} · ${editItem.id}`
+              : undefined
+          }
           className={
             modal === "item"
               ? "work-item-dialog"
@@ -1528,7 +1847,7 @@ function App({
               ? "Create a project"
               : modal === "item"
                 ? editItem
-                  ? `Edit ${editItem.id}`
+                  ? editItem.title
                   : "New work item"
                 : modal === "doc"
                   ? "New documentation page"
@@ -1564,25 +1883,25 @@ function App({
           ) : modal === "item" ? (
             <>
               {editItem && (
-                <a
-                  className="direct-link"
-                  href={itemLink(editItem.id)}
-                  onClick={(e) => {
-                    if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey)
-                      e.preventDefault();
-                  }}
-                >
-                  <LinkIcon size={15} /> Direct link
-                </a>
-              )}
-              {editItem && (
-                <p className="byline">
-                  Updated {shortDate(editItem.updatedAt)} by{" "}
-                  <Byline
-                    attribution={editItem.attribution}
-                    principal={editItem.updatedBy}
-                  />
-                </p>
+                <div className="item-byline">
+                  <p className="byline">
+                    Updated {shortDate(editItem.updatedAt)} by{" "}
+                    <Byline
+                      attribution={editItem.attribution}
+                      principal={editItem.updatedBy}
+                    />
+                  </p>
+                  <a
+                    className="direct-link"
+                    href={itemLink(editItem.id)}
+                    onClick={(e) => {
+                      if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey)
+                        e.preventDefault();
+                    }}
+                  >
+                    <LinkIcon size={15} /> Direct link
+                  </a>
+                </div>
               )}
               <ItemForm
                 header={itemHeader}
@@ -1607,6 +1926,19 @@ function App({
                   })
                 }
               />
+              {editItem && (
+                <WorkItemComments
+                  key={`${slug}/${editItem.id}`}
+                  project={slug}
+                  itemId={editItem.id}
+                  principal={me?.principal ?? ""}
+                  administrator={role === "Administrator"}
+                  canWrite={canWrite}
+                />
+              )}
+              {editItem && (
+                <ItemHistory key={`history:${editItem.id}`} item={editItem} />
+              )}
               {editItem && canWrite && (
                 <button
                   className="secondary danger"
@@ -1632,19 +1964,6 @@ function App({
                 >
                   <Trash2 size={16} /> Delete work item
                 </button>
-              )}
-              {editItem && (
-                <ItemHistory key={`history:${editItem.id}`} item={editItem} />
-              )}
-              {editItem && (
-                <WorkItemComments
-                  key={`${slug}/${editItem.id}`}
-                  project={slug}
-                  itemId={editItem.id}
-                  principal={me?.principal ?? ""}
-                  administrator={role === "Administrator"}
-                  canWrite={canWrite}
-                />
               )}
             </>
           ) : modal === "doc" ? (
@@ -1908,7 +2227,7 @@ function ItemForm({
               </p>
             )}
             {kind === "Task" && (
-              <label className="header-state">
+              <label className={`header-state ${stateClass(state)}`}>
                 State
                 <select
                   aria-label="State"
@@ -1938,156 +2257,154 @@ function ItemForm({
           header,
         )}
       <fieldset disabled={busy || readOnly} className="item-fields">
-        <div className="form-row">
+        <div className="item-content">
           <label>
-            Type
-            <select
-              value={kind}
-              disabled={!!initial}
-              onChange={(e) => {
-                setKind(e.target.value as Kind);
-                setParent("");
-              }}
-            >
-              {kinds
-                .filter(
-                  (k) => rank(role) > 0 || k === "Task" || k === initial?.kind,
-                )
-                .map((k) => (
-                  <option key={k}>{k}</option>
-                ))}
-            </select>
-          </label>
-        </div>
-        {kind !== "Initiative" && (
-          <label>
-            {kind === "Task" ? "Epic" : "Initiative"}
-            <select
+            Title
+            <input
               required
-              value={parentId || parents[0]?.id || ""}
-              onChange={(e) => setParent(e.target.value)}
-            >
-              <option value="" disabled>
-                Select parent
-              </option>
-              {parents.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.id} · {p.title}
-                </option>
-              ))}
-            </select>
-            {!parents.length && (
-              <small>
-                Create a {kind === "Task" ? "parent epic" : "parent initiative"}{" "}
-                first.
-              </small>
-            )}
-          </label>
-        )}
-        <label>
-          Title
-          <input
-            required
-            maxLength={200}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            autoFocus
-            placeholder="What needs to happen?"
-          />
-        </label>
-        <section aria-label="Work item description">
-          {editDescription && !readOnly ? (
-            <MarkdownField
-              label="Description"
-              value={description}
-              onChange={setDescription}
-              maxLength={20000}
-              disabled={busy}
+              maxLength={200}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              autoFocus={!initial}
+              placeholder="What needs to happen?"
             />
-          ) : (
-            <>
-              <div className="editor-toolbar">
-                <span>Description</span>
-                {!readOnly && (
-                  <button
-                    type="button"
-                    className="quiet"
-                    onClick={() => setEditDescription(true)}
-                  >
-                    Edit description
-                  </button>
-                )}
-              </div>
-              <Content>{description || "*No description yet.*"}</Content>
-            </>
-          )}
-        </section>
-        <AssigneePicker
-          project={project}
-          principal={assignee}
-          onChange={setAssignee}
-          readOnly={readOnly}
-        />
-        <section aria-label="Work item scheduling and links">
-          {kind === "Task" && (
-            <label>
-              Due date (optional)
-              <input
-                type="date"
-                value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
+          </label>
+          <section aria-label="Work item description">
+            {editDescription && !readOnly ? (
+              <MarkdownField
+                label="Description"
+                value={description}
+                onChange={setDescription}
+                maxLength={20000}
+                disabled={busy}
               />
+            ) : (
+              <>
+                <div className="editor-toolbar">
+                  <span>Description</span>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      className="quiet"
+                      onClick={() => setEditDescription(true)}
+                    >
+                      Edit description
+                    </button>
+                  )}
+                </div>
+                <Content>{description || "*No description yet.*"}</Content>
+              </>
+            )}
+          </section>
+        </div>
+        <div className="item-properties">
+          <h3>Details</h3>
+          {!initial && (
+            <label>
+              Type
+              <select
+                value={kind}
+                onChange={(e) => {
+                  setKind(e.target.value as Kind);
+                  setParent("");
+                }}
+              >
+                {kinds
+                  .filter((k) => rank(role) > 0 || k === "Task")
+                  .map((k) => (
+                    <option key={k}>{k}</option>
+                  ))}
+              </select>
             </label>
           )}
-          <label>
-            Depends on work items
-            <input
-              value={dependencies}
-              onChange={(e) => setDependencies(e.target.value)}
-              placeholder="ROOT-3, PT-7"
-              list="task-link-options"
-            />
-          </label>
-          <small>
-            Enter full work item IDs, separated by commas. Dependencies express
-            prerequisites; check their current state before proceeding.
-          </small>
-          <label>
-            Related work items
-            <input
-              value={relatedTasks}
-              onChange={(e) => setRelatedTasks(e.target.value)}
-              placeholder="ROOT-4"
-              list="task-link-options"
-            />
-          </label>
-          <small>
-            Related work items provide context, not a blocking relationship.
-          </small>
-          <datalist id="task-link-options">
-            {items
-              .filter((i) => i.id !== initial?.id)
-              .map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.title}
+          {kind !== "Initiative" && (
+            <label>
+              {kind === "Task" ? "Epic" : "Initiative"}
+              <select
+                required
+                value={parentId || parents[0]?.id || ""}
+                onChange={(e) => setParent(e.target.value)}
+              >
+                <option value="" disabled>
+                  Select parent
                 </option>
-              ))}
-          </datalist>
-          {[...taskIds(dependencies), ...taskIds(relatedTasks)].length > 0 && (
-            <p className="task-links">
-              {[
-                ...new Set([
-                  ...taskIds(dependencies),
-                  ...taskIds(relatedTasks),
-                ]),
-              ].map((id) => (
-                <a key={id} href={itemLink(id)}>
-                  {id}
-                </a>
-              ))}
-            </p>
+                {parents.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.id} · {p.title}
+                  </option>
+                ))}
+              </select>
+              {!parents.length && (
+                <small>
+                  Create a{" "}
+                  {kind === "Task" ? "parent epic" : "parent initiative"} first.
+                </small>
+              )}
+            </label>
           )}
-        </section>
+          <AssigneePicker
+            project={project}
+            principal={assignee}
+            onChange={setAssignee}
+            readOnly={readOnly}
+          />
+          <section aria-label="Work item scheduling and links">
+            {kind === "Task" && (
+              <label>
+                Due date (optional)
+                <input
+                  type="date"
+                  value={dueDate}
+                  onChange={(e) => setDueDate(e.target.value)}
+                />
+              </label>
+            )}
+            <label>
+              Depends on work items
+              <input
+                value={dependencies}
+                onChange={(e) => setDependencies(e.target.value)}
+                placeholder="ROOT-3, PT-7"
+                list="task-link-options"
+              />
+            </label>
+            <small>Prerequisite IDs, separated by commas.</small>
+            <label>
+              Related work items
+              <input
+                value={relatedTasks}
+                onChange={(e) => setRelatedTasks(e.target.value)}
+                placeholder="ROOT-4"
+                list="task-link-options"
+              />
+            </label>
+            <small>Context IDs, separated by commas.</small>
+            <datalist id="task-link-options">
+              {items
+                .filter((i) => i.id !== initial?.id)
+                .map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.title}
+                  </option>
+                ))}
+            </datalist>
+            {[...taskIds(dependencies), ...taskIds(relatedTasks)].length >
+              0 && (
+              <p className="task-links">
+                {[
+                  ...new Set([
+                    ...taskIds(dependencies),
+                    ...taskIds(relatedTasks),
+                  ]),
+                ].map((id) => (
+                  <a key={id} href={itemLink(id)}>
+                    {id}
+                  </a>
+                ))}
+              </p>
+            )}
+          </section>
+        </div>
         {(!initial || !header) && (
           <div className="form-actions">
             <button
@@ -2263,29 +2580,30 @@ function DocTree({
   selected?: string;
   select: (doc: Document) => void;
 }) {
+  const children = documents.filter((document) => document.parentId === parent);
+  if (children.length === 0) return null;
   return (
     <ul>
-      {documents
-        .filter((d) => d.parentId === parent)
-        .map((d) => (
-          <li key={d.id}>
-            <button
-              disabled={disabled}
-              className={selected === d.id ? "selected" : ""}
-              onClick={() => select(d)}
-            >
-              <FileText size={15} />
-              {d.title}
-            </button>
-            <DocTree
-              documents={documents}
-              disabled={disabled}
-              parent={d.id}
-              selected={selected}
-              select={select}
-            />
-          </li>
-        ))}
+      {children.map((d) => (
+        <li key={d.id}>
+          <button
+            disabled={disabled}
+            className={selected === d.id ? "selected" : ""}
+            aria-current={selected === d.id ? "page" : undefined}
+            onClick={() => select(d)}
+          >
+            <FileText size={15} aria-hidden="true" />
+            <span>{d.title}</span>
+          </button>
+          <DocTree
+            documents={documents}
+            disabled={disabled}
+            parent={d.id}
+            selected={selected}
+            select={select}
+          />
+        </li>
+      ))}
     </ul>
   );
 }
@@ -2318,48 +2636,89 @@ function ProjectActivity({ project }: { project: string }) {
   }, [project]);
   const actions: Record<string, string> = {
     "project.created": "Created project",
+    "project.slack_channels.updated": "Updated Slack project channels",
+    "groups.reconciled": "Retried Cognito synchronization",
     "item.created": "Created work item",
     "item.updated": "Updated work item",
+    "item.deleted": "Deleted work item",
     "document.created": "Created document",
     "document.updated": "Updated document",
+    "document.deleted": "Deleted document",
     "membership.set": "Set membership",
     "membership.removed": "Removed membership",
+    "repository.added": "Registered repository",
+    "repository.updated": "Updated repository",
+    "repository.removed": "Removed repository",
     "comment.updated": "Edited comment",
     "comment.created": "Commented on work item",
     "comment.reaction.created": "Recorded comment reaction",
     "comment.reaction.withdrawn": "Withdrew comment reaction",
   };
   return (
-    <section className="activity-list" aria-label="Project activity">
+    <section
+      className="admin-panel activity-list"
+      aria-label="Project activity"
+    >
       {error && (
         <p role="alert" className="error">
           {error}
         </p>
       )}
       {loading ? (
-        <p>Loading activity…</p>
+        <p role="status">Loading activity…</p>
       ) : events.length === 0 ? (
-        <p>No activity yet.</p>
+        !error && (
+          <EmptyState
+            icon={History}
+            title="No activity yet"
+            description="Project changes will appear here."
+            inset
+          />
+        )
       ) : (
-        events.map((event, index) => (
-          <article key={`${event.at}/${index}`}>
-            <strong>{actions[event.action] ?? event.action}</strong>{" "}
-            <span>{event.target}</span>
-            <p className="byline">
-              <Byline
-                attribution={event.attribution}
-                principal={event.principal}
-              />{" "}
-              · {new Date(event.at).toLocaleString()}
-            </p>
-            <details>
-              <summary>Audit details</summary>
-              <pre className="markdown-source">
-                {JSON.stringify(event, null, 2)}
-              </pre>
-            </details>
-          </article>
-        ))
+        events.map((event, index) => {
+          const record = event.after ?? event.before;
+          const subject =
+            record && typeof record === "object"
+              ? "title" in record
+                ? record.title
+                : "repository" in record
+                  ? record.repository
+                  : undefined
+              : undefined;
+          return (
+            <article key={`${event.at}/${index}`}>
+              <span className="activity-icon">
+                <History size={16} aria-hidden="true" />
+              </span>
+              <div className="activity-entry">
+                <div className="activity-heading">
+                  <h2>{actions[event.action] ?? event.action}</h2>
+                  <time dateTime={event.at}>
+                    {new Date(event.at).toLocaleString()}
+                  </time>
+                </div>
+                <p className="activity-subject">
+                  {typeof subject === "string" && subject ? (
+                    <strong>{subject}</strong>
+                  ) : (
+                    <code>{event.target}</code>
+                  )}
+                  <Byline
+                    attribution={event.attribution}
+                    principal={event.principal}
+                  />
+                </p>
+                <details>
+                  <summary>Audit details</summary>
+                  <pre className="markdown-source">
+                    {JSON.stringify(event, null, 2)}
+                  </pre>
+                </details>
+              </div>
+            </article>
+          );
+        })
       )}
     </section>
   );

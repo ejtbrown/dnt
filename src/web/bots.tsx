@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Bot as BotIcon, Plus } from "lucide-react";
 import type { IntegrationStatus } from "../bots/integrations.js";
 import { codexHosts, type Bot, type BotInput } from "../bots/model.js";
 import type { Membership, Project, Role } from "../shared/model.js";
 import { all, api } from "./api.js";
 import { UserPicker } from "./groups.js";
 import { useDraftState } from "./session-drafts.js";
+import { EmptyState } from "./empty-state.js";
 
 const statusLabels = {
   provisioning: "Provisioning IAM role",
@@ -74,7 +76,7 @@ export function BotsPage({
             disabled={busy}
             onClick={() => setSelected("new")}
           >
-            New bot
+            <Plus size={17} aria-hidden="true" /> New bot
           </button>
         )}
       </div>
@@ -84,20 +86,35 @@ export function BotsPage({
         </p>
       )}
       {!bots && !error && <p role="status">Loading bots…</p>}
-      {bots?.length === 0 && <p className="muted">No bots to display.</p>}
+      {bots?.length === 0 && selected !== "new" && (
+        <EmptyState
+          icon={BotIcon}
+          title="No bots to display"
+          description={
+            admin
+              ? "Create a bot to grant it access to project work."
+              : "Bots you can manage will appear here."
+          }
+        />
+      )}
       <div className="bot-layout">
         {!!bots?.length && (
-          <nav aria-label="Bot list">
+          <nav className="admin-panel bot-navigation" aria-label="Bot list">
+            <h2>Workspace bots</h2>
             {bots.map((bot) => (
               <button
                 type="button"
                 key={bot.id}
                 disabled={busy}
                 className={selected === bot.id ? "nav-item active" : "nav-item"}
+                aria-current={selected === bot.id ? "true" : undefined}
                 onClick={() => setSelected(bot.id)}
               >
-                <span>{bot.name}</span>
-                <small>{statusLabels[bot.status]}</small>
+                <BotIcon size={17} aria-hidden="true" />
+                <span>
+                  <strong>{bot.name}</strong>
+                  <small>{statusLabels[bot.status]}</small>
+                </span>
               </button>
             ))}
           </nav>
@@ -122,10 +139,18 @@ export function BotsPage({
             }
           />
         )}
+        {!!bots?.length && !active && selected !== "new" && (
+          <EmptyState
+            icon={BotIcon}
+            title="Choose a bot to view its settings"
+          />
+        )}
         {active && (
-          <div className="bot-detail">
+          <div className="admin-panel bot-detail">
             <BotIntegrations key={active.id} bot={active} />
-            <p role="status">{statusLabels[active.status]}</p>
+            <p className={`bot-status ${active.status}`} role="status">
+              {statusLabels[active.status]}
+            </p>
             {active.error && <p role="alert">{active.error}</p>}
             <p className="bot-role">
               <code>{active.roleArn}</code>
@@ -186,7 +211,7 @@ export function BotsPage({
             {admin && ["ready", "provisioning"].includes(active.status) && (
               <div className="project-delete">
                 <button
-                  className="secondary"
+                  className="secondary danger"
                   disabled={busy}
                   onClick={() => {
                     if (
@@ -254,12 +279,16 @@ function BotIntegrations({ bot }: { bot: Bot }) {
   return (
     <>
       <div className="bot-heading">
-        {image && !inactive && (
+        {image && !inactive ? (
           <img
             className="bot-avatar"
             src={`data:image/png;base64,${image}`}
             alt=""
           />
+        ) : (
+          <span className="bot-avatar-placeholder">
+            <BotIcon size={23} aria-hidden="true" />
+          </span>
         )}
         <h2>{bot.name}</h2>
       </div>
@@ -320,7 +349,7 @@ export function ProjectSlackChannels({ project }: { project: string }) {
   }, [path, revision]);
   return (
     <form
-      className="bot-form project-slack-channels"
+      className="admin-panel bot-form project-slack-channels"
       onSubmit={async (event) => {
         event.preventDefault();
         setBusy(true);
@@ -350,7 +379,7 @@ export function ProjectSlackChannels({ project }: { project: string }) {
         }
       }}
     >
-      <h3>Slack project channels</h3>
+      <h2>Slack project channels</h2>
       <label>
         Channel IDs
         <textarea
@@ -429,7 +458,7 @@ function BotForm({
   );
   return (
     <form
-      className="bot-form"
+      className={bot ? "bot-form" : "admin-panel bot-form"}
       onSubmit={(event) => {
         event.preventDefault();
         const input = { name, soul, bosses, codexHosts: hosts };
