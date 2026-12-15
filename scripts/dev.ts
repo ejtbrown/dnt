@@ -45,7 +45,13 @@ class LocalBlobs implements Blobs {
   async put(key: string, content: string) {
     const path = this.path(key);
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, content, { flag: "wx" });
+    try {
+      writeFileSync(path, content, { flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST")
+        (error as Error).name = "PreconditionFailed";
+      throw error;
+    }
   }
   async get(key: string) {
     return readFileSync(this.path(key), "utf8");

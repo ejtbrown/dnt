@@ -1,7 +1,11 @@
 import { z } from "zod";
 
 export const integrationKey = (id: string) => `BOT_INTEGRATION#${id}`;
-export const avatarKey = (id: string) => `bot-avatars/${id}.png.base64`;
+export const avatarKey = (id: string, revision?: string) =>
+  `bot-avatars/${id}${revision ? `/${revision}` : ""}.png.base64`;
+export const avatarPreviewPrefix = "bot-avatars/previews/";
+export const avatarPreviewKey = (id: string, revision: string) =>
+  `${avatarPreviewPrefix}${id}/${revision}.png.base64`;
 export const openAISecret = "dnt/openclaw/openai";
 export const slackManagerSecret = "dnt/slack/manager";
 export const slackMessagingVersion = 1;
@@ -20,6 +24,7 @@ export const slackChannelsInput = z.strictObject({
 
 export interface BotIntegration {
   avatarReady?: boolean;
+  avatarRevision?: string;
   avatarError?: string;
   avatarRetryAt?: number;
   slack?: {
@@ -27,6 +32,7 @@ export interface BotIntegration {
     creating?: boolean;
     appId?: string;
     iconSet?: boolean;
+    iconAvatarRevision?: string;
     messagingVersion?: number;
     dm?: { checkedAt: number; bosses: string[]; users: Record<string, string> };
     userId?: string;
@@ -35,6 +41,22 @@ export interface BotIntegration {
     inviting?: string[];
   };
   slackError?: string;
+}
+
+export interface AvatarImage {
+  image: string;
+  avatarVersion: string;
+}
+
+export interface AvatarPreview {
+  id: string;
+  status: "queued" | "generating" | "ready" | "error";
+  image?: string;
+  error?: string;
+}
+
+export function avatarVersion(state?: BotIntegration) {
+  return state?.avatarReady ? (state.avatarRevision ?? "original") : undefined;
 }
 
 export interface IntegrationStatus {

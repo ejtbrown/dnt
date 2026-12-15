@@ -12,11 +12,20 @@ import {
 } from "../bots/model.js";
 import {
   avatarKey,
+  avatarPreviewKey,
+  avatarVersion,
   integrationKey,
   integrationStatus,
   slackChannelsInput,
+  type AvatarPreview,
   type BotIntegration,
 } from "../bots/integrations.js";
+import {
+  avatarDraftKey,
+  avatarDraftLifetime,
+  writeAvatarDraft,
+  type AvatarDraft,
+} from "../bots/avatar-drafts.js";
 import { runnerSlackAccess } from "../bots/slack-access.js";
 import { requestBotSync } from "../bots/sync.js";
 import {
@@ -693,14 +702,26 @@ export class Service {
     const { method } = req;
     if (!id && method === "GET") {
       const page = await this.page<Bot>(botRegistry, "BOT#", req);
+      const visible = page.items.filter(
+        (bot) =>
+          admin ||
+          (bot.status !== "deleted" && bot.bosses.includes(req.principal)),
+      );
       return {
         status: 200,
         body: {
           ...page,
-          items: page.items.filter(
-            (bot) =>
-              admin ||
-              (bot.status !== "deleted" && bot.bosses.includes(req.principal)),
+          items: await Promise.all(
+            visible.map(async (bot) => {
+              if (bot.status === "deleting" || bot.status === "deleted")
+                return bot;
+              const state = await this.db.get<BotIntegration>(
+                botRegistry,
+                integrationKey(bot.id),
+              );
+              const version = avatarVersion(state?.value);
+              return version ? { ...bot, avatarVersion: version } : bot;
+            }),
           ),
         },
       };
@@ -798,9 +819,16 @@ export class Service {
         throw new HttpError(404, "Bot avatar not found");
       return {
         status: 200,
-        body: { image: await this.blobs.get(avatarKey(id)) },
+        body: {
+          image: await this.blobs.get(
+            avatarKey(id, state.value.avatarRevision),
+          ),
+          avatarVersion: avatarVersion(state.value),
+        },
       };
     }
+    if (section === "avatar-drafts" && path.length <= 3)
+      return this.botAvatarDraft(req, bot, subject);
     if (section === "projects" && path.length <= 3) {
       const principal = `iam:${bot.value.roleArn}`;
       if (!subject && method === "GET")
@@ -922,6 +950,157 @@ export class Service {
       );
     }
     throw new HttpError(405, "Method not allowed");
+  }
+  private async botAvatarDraft(
+    req: Request,
+    bot: Row<Bot>,
+    draftId?: string,
+  ): Promise<Response> {
+    const id = bot.value.id;
+    const sk = avatarDraftKey(id);
+    const { method, principal } = req;
+    const botCheck = { pk: bot.pk, sk: bot.sk, version: bot.version };
+    if (method !== "DELETE" && bot.value.status !== "ready")
+      throw new HttpError(
+        409,
+        "The bot must be active to regenerate its avatar",
+      );
+
+    if (!draftId && method === "POST") {
+      return this.mutate(
+        req,
+        undefined,
+        undefined,
+        async () => {
+          const current = await this.db.get<AvatarDraft>(botRegistry, sk);
+          const active = current?.value;
+          if (
+            active &&
+            active.expiresAt > Date.now() &&
+            ["queued", "generating", "ready"].includes(active.status)
+          ) {
+            if (active.principal !== principal)
+              throw new HttpError(
+                409,
+                "This bot already has an avatar preview in progress",
+              );
+            return {
+              response: { status: 202, body: { id: active.id } },
+              action: "bot.avatar.preview.requested",
+              target: id,
+              writes: [],
+              checks: [botCheck],
+            };
+          }
+          const draft: AvatarDraft = {
+            id: randomUUID(),
+            principal,
+            status: "queued",
+            expiresAt: Date.now() + avatarDraftLifetime,
+          };
+          return {
+            response: { status: 202, body: { id: draft.id } },
+            action: "bot.avatar.preview.requested",
+            target: id,
+            writes: [writeAvatarDraft(id, current, draft)],
+            checks: [botCheck],
+          };
+        },
+        botRegistry,
+      );
+    }
+
+    const current = await this.db.get<AvatarDraft>(botRegistry, sk);
+    const draft = current?.value;
+    if (
+      !current ||
+      !draft ||
+      draft.id !== draftId ||
+      draft.principal !== principal
+    )
+      throw new HttpError(404, "Avatar preview not found");
+    if (method === "DELETE") {
+      if (draft.status === "applied")
+        throw new HttpError(409, "This avatar has already been applied");
+      if (draft.status !== "cancelled")
+        await this.db.commit([
+          writeAvatarDraft(id, current, { ...draft, status: "cancelled" }),
+        ]);
+      return { status: 204, body: null };
+    }
+    if (method === "PATCH" && draft.status === "applied")
+      return { status: 200, body: { avatarVersion: draft.id } };
+    if (
+      draft.status === "applied" ||
+      draft.status === "cancelled" ||
+      draft.expiresAt <= Date.now()
+    )
+      throw new HttpError(404, "Avatar preview is no longer available");
+    if (method === "GET") {
+      const preview: AvatarPreview = {
+        id: draft.id,
+        status: draft.status,
+        error: draft.error,
+        ...(draft.status === "ready" && {
+          image: await this.blobs.get(avatarPreviewKey(id, draft.id)),
+        }),
+      };
+      return { status: 200, body: preview };
+    }
+    if (method !== "PATCH") throw new HttpError(405, "Method not allowed");
+    if (draft.status !== "ready")
+      throw new HttpError(
+        409,
+        "Wait for the avatar preview before applying it",
+      );
+
+    const image = await this.blobs.get(avatarPreviewKey(id, draft.id));
+    try {
+      await this.blobs.put(
+        avatarKey(id, draft.id),
+        image,
+        "text/plain; charset=utf-8",
+      );
+    } catch (error) {
+      if (!(error instanceof Error) || error.name !== "PreconditionFailed")
+        throw error;
+    }
+    return this.mutate(
+      req,
+      undefined,
+      undefined,
+      async () => {
+        const integration = await this.db.get<BotIntegration>(
+          botRegistry,
+          integrationKey(id),
+        );
+        return {
+          response: { status: 200, body: { avatarVersion: draft.id } },
+          action: "bot.avatar.updated",
+          target: id,
+          writes: [
+            writeAvatarDraft(id, current, { ...draft, status: "applied" }),
+            {
+              row: {
+                pk: botRegistry,
+                sk: integrationKey(id),
+                version: (integration?.version ?? 0) + 1,
+                value: {
+                  ...integration?.value,
+                  avatarReady: true,
+                  avatarRevision: draft.id,
+                  avatarError: undefined,
+                  avatarRetryAt: undefined,
+                },
+              },
+              expected: integration?.version ?? null,
+            },
+          ],
+          checks: [botCheck],
+        };
+      },
+      botRegistry,
+    );
   }
   private async verifyBosses(bosses: string[]) {
     const users = await Promise.all(

@@ -2558,7 +2558,7 @@ dialog.work-item-dialog .dialog-title {
 .bot-navigation .nav-item :is(svg, small) {
   flex: none;
 }
-.bot-navigation .nav-item > span {
+.bot-navigation .nav-item > .bot-nav-label {
   flex: 1;
   display: grid;
   gap: 2px;
@@ -2611,6 +2611,7 @@ dialog.work-item-dialog .dialog-title {
 }
 .bot-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin-bottom: 8px;
@@ -2633,6 +2634,50 @@ dialog.work-item-dialog .dialog-title {
   place-items: center;
   color: var(--green);
   background: var(--selected);
+}
+.bot-avatar-small {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+.avatar-dialog {
+  max-width: 400px;
+}
+.avatar-preview {
+  display: block;
+  width: min(100%, 248px);
+  aspect-ratio: 1;
+  margin: 0 auto;
+  border-radius: 12px;
+}
+.avatar-progress {
+  display: grid;
+  min-height: 120px;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+.avatar-progress svg {
+  color: var(--green);
+  animation: avatar-progress-spin 1s linear infinite;
+}
+@keyframes avatar-progress-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .avatar-progress svg {
+    animation: none;
+  }
+}
+.avatar-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 22px;
 }
 .project-slack-channels textarea {
   max-width: 42rem;

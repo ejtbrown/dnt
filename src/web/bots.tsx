@@ -1,12 +1,17 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Bot as BotIcon, Plus } from "lucide-react";
-import type { IntegrationStatus } from "../bots/integrations.js";
+import { Bot as BotIcon, LoaderCircle, Plus } from "lucide-react";
+import type {
+  AvatarImage,
+  AvatarPreview,
+  IntegrationStatus,
+} from "../bots/integrations.js";
 import { codexHosts, type Bot, type BotInput } from "../bots/model.js";
 import type { Membership, Project, Role } from "../shared/model.js";
-import { all, api } from "./api.js";
+import { all, api, ApiError } from "./api.js";
 import { UserPicker } from "./groups.js";
 import { useDraftState } from "./session-drafts.js";
 import { EmptyState } from "./empty-state.js";
+import { Dialog } from "./dialog.js";
 
 const statusLabels = {
   provisioning: "Provisioning IAM role",
@@ -14,6 +19,7 @@ const statusLabels = {
   deleting: "Removing IAM role",
   deleted: "Deleted",
 };
+type ListedBot = Bot & { avatarVersion?: string };
 
 export function BotsPage({
   admin,
@@ -24,7 +30,9 @@ export function BotsPage({
   principal: string;
   projects: (Project & { role: Role })[];
 }) {
-  const [bots, setBots] = useState<Bot[]>();
+  const [bots, setBots] = useState<ListedBot[]>();
+  const [avatars, setAvatars] = useState<Record<string, string>>({});
+  const loadedAvatars = useRef(new Map<string, string>());
   const [showDeleted, setShowDeleted] = useState(false);
   const [selected, setSelected] = useDraftState("bots:selected", "");
   const [refresh, setRefresh] = useState(0);
@@ -34,18 +42,39 @@ export function BotsPage({
     (bot) => showDeleted || bot.status !== "deleted",
   );
   const active = visibleBots?.find((bot) => bot.id === selected);
+  function showAvatar(id: string, avatar: AvatarImage) {
+    loadedAvatars.current.set(id, avatar.avatarVersion);
+    setAvatars((images) => ({ ...images, [id]: avatar.image }));
+  }
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
       try {
-        const list = await all<Bot>("/bots");
+        const list = await all<ListedBot>("/bots");
         if (cancelled) return;
         setBots(list);
-        if (
-          list.some((bot) => ["provisioning", "deleting"].includes(bot.status))
-        )
-          timer = setTimeout(load, 2500);
+        for (const bot of list) {
+          const loaded = loadedAvatars.current.get(bot.id);
+          if (!bot.avatarVersion || bot.avatarVersion === loaded) continue;
+          void api<AvatarImage>(`/bots/${bot.id}/avatar`)
+            .then((avatar) => {
+              if (!cancelled && loadedAvatars.current.get(bot.id) === loaded)
+                showAvatar(bot.id, avatar);
+            })
+            .catch(() => {
+              // An unavailable image uses the icon until the next list refresh.
+            });
+        }
+        if (list.length)
+          timer = setTimeout(
+            load,
+            list.some((bot) =>
+              ["provisioning", "deleting"].includes(bot.status),
+            )
+              ? 2500
+              : 30_000,
+          );
       } catch (error) {
         if (!cancelled) setError((error as Error).message);
       }
@@ -124,8 +153,11 @@ export function BotsPage({
                 aria-current={selected === bot.id ? "true" : undefined}
                 onClick={() => setSelected(bot.id)}
               >
-                <BotIcon size={17} aria-hidden="true" />
-                <span>
+                <BotAvatar
+                  image={bot.avatarVersion ? avatars[bot.id] : undefined}
+                  small
+                />
+                <span className="bot-nav-label">
                   <strong>{bot.name}</strong>
                   <small>{statusLabels[bot.status]}</small>
                 </span>
@@ -161,7 +193,22 @@ export function BotsPage({
         )}
         {active && (
           <div className="admin-panel bot-detail">
-            <BotIntegrations key={active.id} bot={active} />
+            <BotIntegrations
+              key={active.id}
+              bot={active}
+              image={active.avatarVersion ? avatars[active.id] : undefined}
+              onAvatar={(avatar) => {
+                showAvatar(active.id, avatar);
+                setBots((list) =>
+                  list?.map((bot) =>
+                    bot.id === active.id
+                      ? { ...bot, avatarVersion: avatar.avatarVersion }
+                      : bot,
+                  ),
+                );
+                setRefresh((value) => value + 1);
+              }}
+            />
             <p className={`bot-status ${active.status}`} role="status">
               {statusLabels[active.status]}
             </p>
@@ -254,14 +301,36 @@ export function BotsPage({
   );
 }
 
-function BotIntegrations({ bot }: { bot: Bot }) {
+function BotAvatar({ image, small }: { image?: string; small?: boolean }) {
+  const sizeClass = small ? " bot-avatar-small" : "";
+  return image ? (
+    <img
+      className={`bot-avatar${sizeClass}`}
+      src={`data:image/png;base64,${image}`}
+      alt=""
+    />
+  ) : (
+    <span className={`bot-avatar-placeholder${sizeClass}`}>
+      <BotIcon size={small ? 17 : 23} aria-hidden="true" />
+    </span>
+  );
+}
+
+function BotIntegrations({
+  bot,
+  image,
+  onAvatar,
+}: {
+  bot: Bot;
+  image?: string;
+  onAvatar: (avatar: AvatarImage) => void;
+}) {
   const [status, setStatus] = useState<IntegrationStatus>();
-  const [image, setImage] = useState<string>();
   const [failure, setFailure] = useState("");
+  const [showPreview, setShowPreview] = useState(false);
   const inactive = bot.status === "deleting" || bot.status === "deleted";
   useEffect(() => {
     let cancelled = false;
-    let loaded = false;
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
       try {
@@ -270,12 +339,6 @@ function BotIntegrations({ bot }: { bot: Bot }) {
         );
         if (cancelled) return;
         setStatus(result);
-        if (!inactive && result.avatar === "ready" && !loaded) {
-          const data = await api<{ image: string }>(`/bots/${bot.id}/avatar`);
-          if (cancelled) return;
-          setImage(data.image);
-          loaded = true;
-        }
         setFailure("");
       } catch (error) {
         if (!cancelled) setFailure((error as Error).message);
@@ -288,24 +351,30 @@ function BotIntegrations({ bot }: { bot: Bot }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [bot.id, inactive]);
+  }, [bot.id]);
 
   return (
     <>
       <div className="bot-heading">
-        {image && !inactive ? (
-          <img
-            className="bot-avatar"
-            src={`data:image/png;base64,${image}`}
-            alt=""
-          />
-        ) : (
-          <span className="bot-avatar-placeholder">
-            <BotIcon size={23} aria-hidden="true" />
-          </span>
-        )}
+        <BotAvatar image={!inactive ? image : undefined} />
         <h2>{bot.name}</h2>
+        {bot.status === "ready" && (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setShowPreview(true)}
+          >
+            Regenerate Avatar
+          </button>
+        )}
       </div>
+      {showPreview && (
+        <AvatarPreviewDialog
+          bot={bot.id}
+          close={() => setShowPreview(false)}
+          onAvatar={onAvatar}
+        />
+      )}
       {!inactive && status?.avatar === "pending" && (
         <p className="muted">Generating avatar…</p>
       )}
@@ -323,6 +392,126 @@ function BotIntegrations({ bot }: { bot: Bot }) {
       )}
       {failure && <p role="alert">{failure}</p>}
     </>
+  );
+}
+
+function AvatarPreviewDialog({
+  bot,
+  close,
+  onAvatar,
+}: {
+  bot: string;
+  close: () => void;
+  onAvatar: (avatar: AvatarImage) => void;
+}) {
+  const endpoint = `/bots/${bot}/avatar-drafts`;
+  const request = useRef<Promise<{ id: string }>>(undefined);
+  const [preview, setPreview] = useState<AvatarPreview>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    request.current ??= api<{ id: string }>(endpoint, "POST");
+    async function poll(id: string) {
+      const result = await api<AvatarPreview>(`${endpoint}/${id}`);
+      if (cancelled) return;
+      setPreview(result);
+      if (result.status === "queued" || result.status === "generating")
+        timer = setTimeout(() => void poll(id).catch(report), 2000);
+    }
+    function report(error: Error) {
+      if (!cancelled) setError(error.message);
+    }
+    void request.current
+      .then(({ id }) => {
+        if (!cancelled) return poll(id);
+      })
+      .catch(report);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [endpoint]);
+
+  async function cancel() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const job = await request.current?.catch(() => undefined);
+      if (job) await api(`${endpoint}/${job.id}`, "DELETE");
+      close();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) close();
+      else setError((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function applyAvatar() {
+    if (!preview?.image || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api<{ avatarVersion: string }>(
+        `${endpoint}/${preview.id}`,
+        "PATCH",
+      );
+      onAvatar({ ...result, image: preview.image });
+      close();
+    } catch (error) {
+      setError((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      title="Regenerate Avatar"
+      className="avatar-dialog"
+      close={() => void cancel()}
+    >
+      {preview?.image ? (
+        <img
+          className="avatar-preview"
+          src={`data:image/png;base64,${preview.image}`}
+          alt="New avatar preview"
+        />
+      ) : !error && preview?.status !== "error" ? (
+        <div className="avatar-progress" role="status">
+          <LoaderCircle size={30} aria-hidden="true" />
+          {preview?.status === "generating"
+            ? "Generating avatar…"
+            : "Waiting to generate avatar…"}
+        </div>
+      ) : null}
+      {(error || preview?.error) && (
+        <p className="error" role="alert">
+          {error || preview?.error}
+        </p>
+      )}
+      <div className="avatar-dialog-actions">
+        <button
+          type="button"
+          className="secondary"
+          onClick={cancel}
+          disabled={busy}
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="primary"
+          onClick={applyAvatar}
+          disabled={!preview?.image || busy}
+        >
+          Use
+        </button>
+      </div>
+    </Dialog>
   );
 }
 

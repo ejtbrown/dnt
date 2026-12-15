@@ -6,6 +6,11 @@ import {
   SlackClient,
 } from "./integration-clients.js";
 import { integrationKey, type BotIntegration } from "./integrations.js";
+import {
+  avatarDraftKey,
+  generateAvatarDraft,
+  type AvatarDraft,
+} from "./avatar-drafts.js";
 import { CognitoDirectory } from "../groups/cognito.js";
 import { botRegistry } from "./model.js";
 import {
@@ -49,6 +54,7 @@ export async function handler(
       left.createdAt.localeCompare(right.createdAt)
     );
   });
+  const previews = [];
   const pending = [];
   for (const bot of bots) {
     if (context.getRemainingTimeInMillis() < 155_000) break;
@@ -64,6 +70,19 @@ export async function handler(
         directory,
       );
       if (bot.status === "deleting" || bot.status === "deleted") continue;
+      if (bot.status === "ready") {
+        const draft = await db.get<AvatarDraft>(
+          botRegistry,
+          avatarDraftKey(bot.id),
+        );
+        if (
+          draft?.value.status === "queued" &&
+          draft.value.expiresAt > Date.now()
+        ) {
+          previews.push({ bot, draft });
+          continue;
+        }
+      }
       const state = await db.get<BotIntegration>(
         botRegistry,
         integrationKey(bot.id),
@@ -72,7 +91,7 @@ export async function handler(
         !state?.value.avatarReady &&
         (state?.value.avatarRetryAt ?? 0) <= Date.now()
       )
-        pending.push(bot);
+        pending.push({ bot, draft: undefined });
     } catch (error) {
       console.error(
         "Bot integration state update failed",
@@ -82,11 +101,23 @@ export async function handler(
     }
   }
 
-  if (!pending.length || context.getRemainingTimeInMillis() < 145_000) return;
+  const jobs = [...previews, ...pending].slice(0, 2);
+  if (!jobs.length || context.getRemainingTimeInMillis() < 145_000) return;
   const key = await secrets.openAIKey().catch(() => undefined);
   await Promise.all(
-    pending.slice(0, 2).map(async (bot) => {
+    jobs.map(async ({ bot, draft }) => {
+      function generate(current: typeof bot) {
+        if (!key)
+          throw new IntegrationError(
+            "The OpenAI avatar credential could not be loaded.",
+          );
+        return generateAvatar(key, current);
+      }
       try {
+        if (draft) {
+          await generateAvatarDraft(db, blobs, bot.id, draft, generate);
+          return;
+        }
         await reconcileIntegration(
           db,
           blobs,
@@ -94,13 +125,7 @@ export async function handler(
           secrets,
           slack,
           managerError,
-          async () => {
-            if (!key)
-              throw new IntegrationError(
-                "The OpenAI avatar credential could not be loaded.",
-              );
-            return generateAvatar(key, bot);
-          },
+          () => generate(bot),
           directory,
         );
       } catch (error) {

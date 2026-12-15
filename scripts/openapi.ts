@@ -126,7 +126,13 @@ Object.assign(bot.properties, {
   profileArn: string,
   error: string,
   codexHosts: botHostList,
+  avatarVersion: string,
 });
+const avatarImage = {
+  type: "string",
+  contentEncoding: "base64",
+  contentMediaType: "image/png",
+};
 const schemas: Record<string, unknown> = {
   Bot: bot,
   BotRuntimeProfile: object({
@@ -175,12 +181,20 @@ const schemas: Record<string, unknown> = {
   ),
   BotInput: z.toJSONSchema(botInput),
   BotAvatar: object({
-    image: {
-      type: "string",
-      contentEncoding: "base64",
-      contentMediaType: "image/png",
-    },
+    image: avatarImage,
+    avatarVersion: string,
   }),
+  BotAvatarDraft: object({ id: { type: "string", format: "uuid" } }),
+  BotAvatarPreview: object(
+    {
+      id: { type: "string", format: "uuid" },
+      status: { enum: ["queued", "generating", "ready", "error"] },
+      image: avatarImage,
+      error: string,
+    },
+    ["id", "status"],
+  ),
+  BotAvatarVersion: object({ avatarVersion: string }),
   BotIntegrationStatus: object(
     {
       avatar: { enum: ["pending", "ready", "error"] },
@@ -1111,6 +1125,35 @@ route(
   "getBotAvatar",
   "Read the bot’s private cartoon avatar as a bot boss or DNT administrator",
   "BotAvatar",
+);
+route(
+  "/bots/{bot}/avatar-drafts",
+  "post",
+  "requestBotAvatarPreview",
+  "Queue a private avatar preview without replacing the current avatar",
+  "BotAvatarDraft",
+  undefined,
+  { status: 202 },
+);
+route(
+  "/bots/{bot}/avatar-drafts/{draft}",
+  "get",
+  "getBotAvatarPreview",
+  "Read the status and image of an avatar preview requested by the current user",
+  "BotAvatarPreview",
+);
+route(
+  "/bots/{bot}/avatar-drafts/{draft}",
+  "patch",
+  "applyBotAvatarPreview",
+  "Use a completed preview as the bot's current avatar",
+  "BotAvatarVersion",
+);
+route(
+  "/bots/{bot}/avatar-drafts/{draft}",
+  "delete",
+  "cancelBotAvatarPreview",
+  "Discard an avatar preview without replacing the current avatar",
 );
 route(
   "/bots/{bot}/reconcile",

@@ -12,10 +12,16 @@ import {
   type SlackWorkspace,
 } from "../src/bots/integration-clients.js";
 import {
+  avatarKey,
   integrationKey,
   slackMessagingVersion,
   type BotIntegration,
 } from "../src/bots/integrations.js";
+import {
+  avatarDraftKey,
+  generateAvatarDraft,
+  type AvatarDraft,
+} from "../src/bots/avatar-drafts.js";
 import { botRegistry, type Bot } from "../src/bots/model.js";
 import { reconcileIntegration } from "../src/bots/reconcile-integrations.js";
 import { runnerSlackAccess } from "../src/bots/slack-access.js";
@@ -25,6 +31,106 @@ const admin = "cognito:local-developer";
 const boss = "cognito:teammate";
 const channel = "C0123456789";
 const slackUser = "U8765432101";
+
+test("bot avatar previews remain private and only replace an avatar when applied", async () => {
+  const db = new MemoryStore();
+  const blobs = new MemoryBlobs();
+  const service = new Service(db, blobs, new MemoryDirectory(false, [admin]));
+  const call = (
+    method: string,
+    path: string,
+    {
+      principal = boss,
+      body,
+      key = randomUUID(),
+    }: { principal?: string; body?: unknown; key?: string } = {},
+  ) =>
+    service.handle({
+      method,
+      path: "/api/v1" + path,
+      body,
+      principal,
+      headers: { "idempotency-key": key },
+    });
+  const { id } = (
+    await call("POST", "/bots", {
+      principal: admin,
+      body: { name: "Builder", soul: "", bosses: [boss] },
+    })
+  ).body as Bot;
+  await synchronizeBot(
+    db,
+    { provision: async () => "profile", remove: async () => {} },
+    id,
+  );
+  await blobs.put(avatarKey(id), "original-image");
+  await db.commit([
+    {
+      row: {
+        pk: botRegistry,
+        sk: integrationKey(id),
+        version: 1,
+        value: { avatarReady: true },
+      },
+      expected: null,
+    },
+  ]);
+  const avatar = `/bots/${id}/avatar`;
+  const drafts = `/bots/${id}/avatar-drafts`;
+  async function work(generate: () => Promise<string>) {
+    const record = await db.get<AvatarDraft>(botRegistry, avatarDraftKey(id));
+    assert.ok(record);
+    await generateAvatarDraft(db, blobs, id, record, generate);
+  }
+  const current = async () => (await call("GET", avatar)).body;
+
+  const key = randomUUID();
+  const queued = await call("POST", drafts, { key });
+  assert.equal(queued.status, 202);
+  assert.deepEqual((await call("POST", drafts, { key })).body, queued.body);
+  const first = `${drafts}/${queued.body.id}`;
+  assert.equal((await call("GET", first)).body.status, "queued");
+  assert.equal((await call("GET", first, { principal: admin })).status, 404);
+  assert.equal((await call("POST", drafts, { principal: admin })).status, 409);
+  assert.equal((await call("PATCH", first)).status, 409);
+
+  let signalStarted!: () => void;
+  let finishGeneration!: (image: string) => void;
+  const started = new Promise<void>((resolve) => {
+    signalStarted = resolve;
+  });
+  const generate = new Promise<string>((resolve) => {
+    finishGeneration = resolve;
+  });
+  const inFlight = work(async () => {
+    signalStarted();
+    return generate;
+  });
+  await started;
+  assert.equal((await call("GET", first)).body.status, "generating");
+  assert.equal((await call("DELETE", first)).status, 204);
+  finishGeneration("discarded-image");
+  await inFlight;
+  assert.equal((await call("GET", first)).status, 404);
+  assert.equal((await current()).image, "original-image");
+
+  const secondId = (await call("POST", drafts)).body.id;
+  const second = `${drafts}/${secondId}`;
+  await work(async () => "replacement-image");
+  assert.equal((await call("GET", second)).body.image, "replacement-image");
+  assert.equal((await current()).image, "original-image");
+  const applied = await call("PATCH", second);
+  assert.equal(applied.status, 200);
+  assert.deepEqual((await call("PATCH", second)).body, applied.body);
+  assert.deepEqual(await current(), {
+    image: "replacement-image",
+    avatarVersion: secondId,
+  });
+  assert.equal(
+    (await call("GET", "/bots")).body.items[0].avatarVersion,
+    secondId,
+  );
+});
 
 test("Slack follows native DNT grant, revoke, project deletion and bot deletion", async () => {
   const db = new MemoryStore();

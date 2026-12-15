@@ -158,9 +158,19 @@ export async function reconcileIntegration(
         }
       }
       const id = profile.appId!;
-      if (!profile.iconSet) {
-        await slack.setIcon(id, await blobs.get(avatarKey(bot.id)));
-        profile = { ...profile, iconSet: true };
+      if (
+        !profile.iconSet ||
+        profile.iconAvatarRevision !== state.avatarRevision
+      ) {
+        await slack.setIcon(
+          id,
+          await blobs.get(avatarKey(bot.id, state.avatarRevision)),
+        );
+        profile = {
+          ...profile,
+          iconSet: true,
+          iconAvatarRevision: state.avatarRevision,
+        };
         await save({ slack: profile });
       }
       let user = profile.userId;
