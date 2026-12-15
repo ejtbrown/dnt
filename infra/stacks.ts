@@ -32,6 +32,7 @@ import * as targets from "aws-cdk-lib/aws-route53-targets";
 import * as acm from "aws-cdk-lib/aws-certificatemanager";
 import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
 import {
+  avatarPreviewPrefix,
   openAISecret,
   slackBotSecretPrefix,
   slackManagerSecret,
@@ -61,6 +62,14 @@ export class DataStack extends Stack {
       enforceSSL: true,
       versioned: true,
       removalPolicy: RemovalPolicy.RETAIN,
+      lifecycleRules: [
+        {
+          prefix: avatarPreviewPrefix,
+          expiration: Duration.days(1),
+          noncurrentVersionExpiration: Duration.days(1),
+        },
+        { prefix: avatarPreviewPrefix, expiredObjectDeleteMarker: true },
+      ],
     });
     this.oauth = new dynamodb.Table(this, "OAuthRecords", {
       partitionKey: { name: "pk", type: dynamodb.AttributeType.STRING },

@@ -2,6 +2,12 @@ import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { synchronizeBot } from "../../src/bots/sync.js";
 import { botRegistry, type Bot } from "../../src/bots/model.js";
+import { avatarKey, integrationKey } from "../../src/bots/integrations.js";
+import {
+  avatarDraftKey,
+  generateAvatarDraft,
+  type AvatarDraft,
+} from "../../src/bots/avatar-drafts.js";
 import { admin, fixture } from "../mcp-fixtures.js";
 
 test("manage bot enrollment, project access, and deletion from DNT", async ({
@@ -87,4 +93,121 @@ test("manage bot enrollment, project access, and deletion from DNT", async ({
     (await f.serviceDb.query<Bot>(botRegistry, "BOT#", 100)).rows[0].value
       .status,
   ).toBe("deleted");
+});
+
+test("bot thumbnails show the current avatar until a generated preview is used", async ({
+  page,
+}) => {
+  const f = fixture();
+  const service = f.service;
+  const oldImage =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQT3YHAAFWAMLqAByHAAAAAElFTkSuQmCC";
+  const newImage =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMIVJoOAAHSAQsiWbQxAAAAAElFTkSuQmCC";
+  const roles = { provision: async () => "profile", remove: async () => {} };
+  async function create(name: string) {
+    const { body, status } = await service.handle({
+      method: "POST",
+      path: "/api/v1/bots",
+      principal: admin,
+      headers: { "idempotency-key": randomUUID() },
+      body: { name, soul: "", bosses: [admin] },
+    });
+    expect(status).toBe(202);
+    const bot = body as Bot;
+    await synchronizeBot(f.serviceDb, roles, bot.id);
+    return bot.id;
+  }
+  const id = await create("Builder");
+  await create("No avatar");
+  await service.blobs.put(avatarKey(id), oldImage);
+  await f.serviceDb.commit([
+    {
+      row: {
+        pk: botRegistry,
+        sk: integrationKey(id),
+        version: 1,
+        value: { avatarReady: true },
+      },
+      expected: null,
+    },
+  ]);
+  await page.route("**/api/v1/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const response = await service.handle({
+      method: request.method(),
+      path: url.pathname,
+      query: Object.fromEntries(url.searchParams),
+      principal: admin,
+      headers: request.headers(),
+    });
+    await route.fulfill({
+      status: response.status,
+      contentType: "application/json",
+      body: response.status === 204 ? undefined : JSON.stringify(response.body),
+    });
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Bots", exact: true }).click();
+  const list = page.getByRole("navigation", { name: "Bot list" });
+  const builder = list.getByRole("button", { name: /Builder/ });
+  const thumbnail = builder.locator("img");
+  const src = (image: string) => `data:image/png;base64,${image}`;
+  await expect(thumbnail).toHaveAttribute("src", src(oldImage));
+  await expect(builder.locator(".bot-avatar-placeholder")).toHaveCount(0);
+  await expect(
+    list
+      .getByRole("button", { name: /No avatar/ })
+      .locator(".bot-avatar-placeholder"),
+  ).toBeVisible();
+  await builder.click();
+  const regenerate = page.getByRole("button", {
+    name: "Regenerate Avatar",
+    exact: true,
+  });
+  const detail = page.locator(".bot-heading img");
+  const dialog = page.getByRole("dialog", { name: "Regenerate Avatar" });
+  const use = dialog.getByRole("button", { name: "Use", exact: true });
+  const start = async () => {
+    const queued = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith("/avatar-drafts"),
+    );
+    await regenerate.click();
+    await expect(dialog.getByRole("status")).toBeVisible();
+    await expect(use).toBeDisabled();
+    expect((await queued).status()).toBe(202);
+    const draft = await f.serviceDb.get<AvatarDraft>(
+      botRegistry,
+      avatarDraftKey(id),
+    );
+    expect(draft).toBeDefined();
+    await generateAvatarDraft(
+      f.serviceDb,
+      service.blobs,
+      id,
+      draft!,
+      async () => newImage,
+    );
+    await expect(
+      dialog.getByRole("img", { name: "New avatar preview" }),
+    ).toHaveAttribute("src", src(newImage));
+    await expect(thumbnail).toHaveAttribute("src", src(oldImage));
+  };
+
+  await start();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(detail).toHaveAttribute("src", src(oldImage));
+  await expect(regenerate).toBeFocused();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await start();
+  await use.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(detail).toHaveAttribute("src", src(newImage));
+  await expect(thumbnail).toHaveAttribute("src", src(newImage));
 });

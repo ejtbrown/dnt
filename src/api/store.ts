@@ -108,7 +108,10 @@ export class MemoryStore implements Store {
 export class MemoryBlobs implements Blobs {
   objects = new Map<string, string>();
   async put(key: string, content: string) {
-    if (this.objects.has(key)) throw new Error("Object already exists");
+    if (this.objects.has(key))
+      throw Object.assign(new Error("Object already exists"), {
+        name: "PreconditionFailed",
+      });
     this.objects.set(key, content);
   }
   async get(key: string) {
