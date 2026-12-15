@@ -64,7 +64,10 @@ const item = object(
     description: string,
     state: { enum: states },
     assignee: { type: ["string", "null"] },
-    assigneeName: { type: "string", description: "Registered bot name returned on work item revisions." },
+    assigneeName: {
+      type: "string",
+      description: "Registered name of the assigned bot, when available.",
+    },
     dueDate: { type: ["string", "null"], format: "date" },
     dependencies: { type: "array", items: string },
     relatedTasks: { type: "array", items: string },
@@ -301,6 +304,11 @@ const schemas: Record<string, unknown> = {
     {
       principal: string,
       userName: string,
+      displayName: {
+        type: "string",
+        description:
+          "Registered bot name when the recorded user name is its IAM identity.",
+      },
       agentName: { type: "string", maxLength: 80 },
       source: { enum: ["web", "mcp", "agent", "unknown"] },
     },
@@ -426,11 +434,15 @@ const schemas: Record<string, unknown> = {
     properties: { ...document.properties, content: string },
     required: [...document.required, "content"],
   },
-  Me: object({
-    principal: string,
-    canCreateProject: { type: "boolean" },
-    isDntAdmin: { type: "boolean" },
-  }),
+  Me: object(
+    {
+      principal: string,
+      name: string,
+      canCreateProject: { type: "boolean" },
+      isDntAdmin: { type: "boolean" },
+    },
+    ["principal", "canCreateProject", "isDntAdmin"],
+  ),
   Audit: object(
     {
       before: {},
@@ -438,6 +450,7 @@ const schemas: Record<string, unknown> = {
       changedFields: { type: "array", items: string },
       action: string,
       target: string,
+      targetName: string,
       principal: string,
       at: date,
       attribution: ref("Attribution"),

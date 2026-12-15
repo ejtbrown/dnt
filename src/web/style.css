@@ -2585,7 +2585,14 @@ dialog.work-item-dialog .dialog-title {
 }
 .bot-role {
   color: var(--muted);
+  margin-bottom: 12px;
   overflow-wrap: anywhere;
+}
+.bot-role dl {
+  margin: 8px 0 0;
+}
+.bot-role dd {
+  margin: 0 0 8px;
 }
 .bot-form :is(fieldset, textarea) {
   min-width: 0;

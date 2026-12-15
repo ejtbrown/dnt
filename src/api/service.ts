@@ -163,7 +163,7 @@ export class Service {
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
         const response = await this.dispatch(req);
-        return { ...response, body: this.withLinks(response.body) };
+        return { ...response, body: await this.presentResponse(response.body) };
       } catch (error) {
         if (error instanceof Conflict && attempt < 4) {
           await new Promise((resolve) =>
@@ -197,26 +197,74 @@ export class Service {
     }
     throw new Error("Unreachable");
   }
-  withLinks(value: any): any {
-    if (Array.isArray(value)) return value.map((v) => this.withLinks(v));
-    if (!value || typeof value !== "object") return value;
-    const result = Object.fromEntries(
-      Object.entries(value).map(([k, v]) => [k, this.withLinks(v)]),
-    );
-    if (typeof value.id === "string" && roles.includes(value.tree))
-      result.url = `${this.origin}${documentLink(value.tree, value.id)}`;
-    else if (
-      typeof value.id === "string" &&
-      typeof value.ordinal === "number" &&
-      value.kind
-    )
-      result.url = `${this.origin}${itemLink(value.id)}`;
-    if (
-      typeof value.itemId === "string" &&
-      typeof value.id === "string" &&
-      typeof value.content === "string"
-    )
-      result.url = `${this.origin}${itemLink(value.itemId)}#comment-${value.id}`;
+  private async presentResponse(body: unknown) {
+    const names = new Map<string, Promise<string | undefined>>();
+    const pending: Promise<void>[] = [];
+    const showBotName = (
+      result: Record<string, unknown>,
+      field: string,
+      principal: unknown,
+    ) => {
+      if (typeof principal !== "string" || !managedBotPrincipal(principal))
+        return;
+      let name = names.get(principal);
+      if (!name) {
+        // Display enrichment is best effort, including after a committed write.
+        name = this.registeredBotName(principal).catch(() => undefined);
+        names.set(principal, name);
+      }
+      pending.push(
+        name.then((label) => {
+          if (label) result[field] = label;
+        }),
+      );
+    };
+    const present = (value: any, displayNames = true): any => {
+      if (Array.isArray(value))
+        return value.map((entry) => present(entry, displayNames));
+      if (!value || typeof value !== "object") return value;
+      const audit =
+        typeof value.action === "string" &&
+        typeof value.at === "string" &&
+        typeof value.target === "string";
+      const result = Object.fromEntries(
+        Object.entries(value).map(([key, entry]) => [
+          key,
+          present(
+            entry,
+            displayNames && !(audit && (key === "before" || key === "after")),
+          ),
+        ]),
+      );
+      if (typeof value.id === "string" && roles.includes(value.tree))
+        result.url = `${this.origin}${documentLink(value.tree, value.id)}`;
+      else if (
+        typeof value.id === "string" &&
+        typeof value.ordinal === "number" &&
+        value.kind
+      ) {
+        result.url = `${this.origin}${itemLink(value.id)}`;
+        if (displayNames) showBotName(result, "assigneeName", value.assignee);
+      }
+      if (
+        typeof value.itemId === "string" &&
+        typeof value.id === "string" &&
+        typeof value.content === "string"
+      )
+        result.url = `${this.origin}${itemLink(value.itemId)}#comment-${value.id}`;
+      if (displayNames && audit)
+        showBotName(result, "targetName", value.target);
+      if (
+        displayNames &&
+        typeof value.principal === "string" &&
+        (value.userName === value.principal ||
+          value.userName === value.principal.slice(4))
+      )
+        showBotName(result, "displayName", value.principal);
+      return result;
+    };
+    const result = present(body);
+    await Promise.all(pending);
     return result;
   }
   async isDntAdmin(principal: string) {
@@ -677,19 +725,6 @@ export class Service {
     return bot && principal === `iam:${bot.value.roleArn}`
       ? bot.value.name
       : undefined;
-  }
-  async nameRevisionAssignees(revisions: WorkItem[]) {
-    const names = new Map<string, Promise<string | undefined>>();
-    return Promise.all(
-      revisions.map(async (revision) => {
-        const principal = revision.assignee;
-        if (!principal || !managedBotPrincipal(principal)) return revision;
-        if (!names.has(principal))
-          names.set(principal, this.registeredBotName(principal));
-        const assigneeName = await names.get(principal);
-        return assigneeName ? { ...revision, assigneeName } : revision;
-      }),
-    );
   }
   async bots(req: Request, path: string[]): Promise<Response> {
     if (
@@ -1342,6 +1377,7 @@ export class Service {
         status: 200,
         body: {
           principal: req.principal,
+          ...(activeBot ? { name: activeBot.value.name } : {}),
           isDntAdmin,
           canCreateProject: isDntAdmin,
         },
@@ -1731,22 +1767,23 @@ export class Service {
       );
       const prefix = `ITEM_REV#${id}#`;
       if (!revision) {
-        const page = await this.page<WorkItem>(pk, prefix, req);
         return {
           status: 200,
-          body: { ...page, items: await this.nameRevisionAssignees(page.items) },
+          body: await this.page<WorkItem>(pk, prefix, req),
         };
       }
       if (!/^[1-9]\d{0,11}$/.test(revision) || path.length !== 6)
         throw new HttpError(400, "Invalid revision");
       const snapshot = need(
-        await this.db.get<WorkItem>(pk, `${prefix}${revision.padStart(12, "0")}`),
+        await this.db.get<WorkItem>(
+          pk,
+          `${prefix}${revision.padStart(12, "0")}`,
+        ),
         "Revision not found",
       ).value;
-      const [named] = await this.nameRevisionAssignees([snapshot]);
       return {
         status: 200,
-        body: named,
+        body: snapshot,
       };
     }
     if (

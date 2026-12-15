@@ -213,14 +213,23 @@ export function BotsPage({
               {statusLabels[active.status]}
             </p>
             {active.error && <p role="alert">{active.error}</p>}
-            <p className="bot-role">
-              <code>{active.roleArn}</code>
-            </p>
-            {active.profileArn && (
-              <p className="bot-role">
-                <code>{active.profileArn}</code>
-              </p>
-            )}
+            <details className="bot-role">
+              <summary>IAM enrollment details</summary>
+              <dl>
+                <dt>Role ARN</dt>
+                <dd>
+                  <code>{active.roleArn}</code>
+                </dd>
+                {active.profileArn && (
+                  <>
+                    <dt>Roles Anywhere profile ARN</dt>
+                    <dd>
+                      <code>{active.profileArn}</code>
+                    </dd>
+                  </>
+                )}
+              </dl>
+            </details>
             {active.status === "ready" && (
               <>
                 <BotForm
