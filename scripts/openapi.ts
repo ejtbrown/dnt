@@ -136,6 +136,16 @@ const avatarImage = {
   contentEncoding: "base64",
   contentMediaType: "image/png",
 };
+const mailSummary = {
+  id: string,
+  receivedAt: date,
+  from: string,
+  subject: string,
+  recipients: {
+    type: "array",
+    items: object({ address: string, tag: string }, ["address"]),
+  },
+};
 const schemas: Record<string, unknown> = {
   Bot: bot,
   BotRuntimeProfile: object({
@@ -181,6 +191,33 @@ const schemas: Record<string, unknown> = {
   BotPage: object(
     { items: { type: "array", items: ref("Bot") }, nextCursor: string },
     ["items"],
+  ),
+  BotMailSummary: object(mailSummary),
+  BotMailMessage: object({
+    ...mailSummary,
+    text: { type: ["string", "null"] },
+  }),
+  BotMailPage: object(
+    {
+      items: { type: "array", items: ref("BotMailSummary") },
+      nextCursor: string,
+      addresses: {
+        anyOf: [
+          object(
+            {
+              address: string,
+              canonical: string,
+              adminAddress: string,
+              previousAddresses: { type: "array", items: string },
+              previousAdminAddresses: { type: "array", items: string },
+            },
+            ["address", "canonical"],
+          ),
+          { type: "null" },
+        ],
+      },
+    },
+    ["items", "addresses"],
   ),
   BotInput: z.toJSONSchema(botInput),
   BotAvatar: object({
@@ -550,6 +587,18 @@ function route(
         description: "Pass nextCursor unchanged from the previous page.",
       },
     );
+  if (path.includes("/mail")) {
+    if (options.paginated) {
+      const limit = parameters.find((p: any) => p.name === "limit") as any;
+      limit.schema = { type: "integer", minimum: 1, maximum: 50, default: 25 };
+    }
+    if (path.startsWith("/bots/{bot}/"))
+      parameters.push({
+        name: "box",
+        in: "query",
+        schema: { type: "string", enum: ["inbox", "admin"], default: "inbox" },
+      });
+  }
   if (operationId === "listChanges") {
     (parameters.find((p: any) => p.name === "limit") as any).schema.default =
       25;
@@ -660,7 +709,7 @@ function route(
     path.endsWith("/slack-channels")
       ? { "x-dnt-mcp": false }
       : {}),
-    ...(path === "/bots/self" || path.startsWith("/runner")
+    ...(path.startsWith("/bots/self") || path.startsWith("/runner")
       ? { security: [{ sigv4: [] }] }
       : path.startsWith("/bots") || path.endsWith("/slack-channels")
         ? { security: [{ cognito: [] }] }
@@ -1099,6 +1148,44 @@ route(
   "getBotRuntimeProfile",
   "Read the authenticated bot's current profile through the regional IAM agent API",
   "BotRuntimeProfile",
+);
+route(
+  "/bots/self/mail",
+  "get",
+  "listOwnBotMail",
+  "List messages delivered to the authenticated bot",
+  "BotMailPage",
+  undefined,
+  { paginated: true },
+);
+route(
+  "/bots/self/mail/{message}",
+  "get",
+  "getOwnBotMail",
+  "Read an inbound message delivered to the authenticated bot",
+  "BotMailMessage",
+);
+route(
+  "/bots/self/mail/{message}",
+  "delete",
+  "deleteOwnBotMail",
+  "Remove a message from the authenticated bot’s inbox",
+);
+route(
+  "/bots/{bot}/mail",
+  "get",
+  "listBotMailAsAdmin",
+  "List bot or administrator inbox mail as a DNT administrator",
+  "BotMailPage",
+  undefined,
+  { paginated: true },
+);
+route(
+  "/bots/{bot}/mail/{message}",
+  "get",
+  "getBotMailAsAdmin",
+  "Read bot or administrator inbox mail as a DNT administrator",
+  "BotMailMessage",
 );
 route(
   "/bots/{bot}",

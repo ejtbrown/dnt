@@ -68,6 +68,22 @@ A DNT administrator who administers a project can grant that project to a bot as
 
 Deletion denies new DNT requests immediately. The worker then deletes the owned Roles Anywhere profile and IAM role. The DNT bot record stays as a tombstone, and retained project membership history cannot reactivate it. **Retry IAM synchronization** queues another attempt when AWS cleanup or provisioning fails. Inspect the shared group/identity worker logs and failure queue for details. Never remove a role or profile that is missing the bot ownership tag.
 
+## Bot inbound mail
+
+With `botMail` enabled, `npm run bootstrap` provisions the SES identity for
+`dnt.ejtbrown.com` and publishes DNS verification records. Release the app after
+SES verifies the domain. The app provisions the MX record, a private S3 bucket
+with 30-day expiration, and the mailbox API. Then use administrator AWS
+credentials to run `npm run activate:bot-mail`. This checks the deployed rule
+and looks for another active regional receipt rule set before activation.
+
+Existing ready bots receive addresses on the next integration reconciliation.
+Send a tagged test message to the bot address and another to its `-admin`
+address. In **Bots → Mail**, check both inboxes as a DNT administrator, then
+verify the bot IAM API sees only the tagged test message. Prior aliases continue
+to deliver after a rename. The UI renders mail as plain text, and Skully reads
+it during existing bot runs.
+
 ## Live smoke checks
 
 Run `AWS_PROFILE=default npm run smoke:storage` after the data stack exists to test the real DynamoDB/S3 adapters and service behavior. It isolates all records and objects under a random namespace and cleans only its own exact keys, including S3 versions. It does not test API Gateway authentication.

@@ -39,6 +39,7 @@ import {
 } from "../src/bots/integrations.js";
 import { botRegistry } from "../src/bots/model.js";
 import { botEnrollmentPolicies } from "./bots.js";
+import { BotMailInfrastructure } from "./bot-mail.js";
 import type { Config } from "./config.js";
 
 export class DataStack extends Stack {
@@ -164,6 +165,7 @@ export class AppStack extends Stack {
     data.table.grantReadWriteData(fn);
     data.content.grantRead(fn);
     data.content.grantPut(fn);
+    if (config.botMail) new BotMailInfrastructure(this, config, data.table, fn);
     // No polling, VPC, gateway or always-on server: publish committed audit inserts.
     // Subscriptions are operator-owned and deliberately not created implicitly.
     const changesTopic = new sns.Topic(this, "ChangesTopic", {
@@ -324,6 +326,7 @@ export class AppStack extends Stack {
         TABLE_NAME: data.table.tableName,
         CONTENT_BUCKET: data.content.bucketName,
         COGNITO_POOL_ID: poolId.valueAsString,
+        ...(config.botMail ? { MAIL_DOMAIN: config.domain } : {}),
       },
     });
     data.table.grantReadWriteData(botIntegrations);

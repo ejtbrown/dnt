@@ -2,6 +2,22 @@ import { loadConfig } from "../infra/config.js";
 import { cdk, aws, verifyAccount } from "./aws.js";
 const config = loadConfig();
 verifyAccount(config.account);
+if (
+  config.botMail &&
+  aws([
+    "sesv2",
+    "get-email-identity",
+    "--region",
+    config.region,
+    "--email-identity",
+    config.domain,
+    "--query",
+    "VerificationStatus",
+  ]) !== "SUCCESS"
+)
+  throw new Error(
+    "Verify the DNT bot mail domain in SES after deploying dnt-tooling",
+  );
 if (!config.cognitoPoolId || !config.cognitoClientId)
   throw new Error(
     "Deploy the shared Cognito pool and register the dnt client, then set cognitoPoolId and cognitoClientId in config/deploy.json",

@@ -62,6 +62,12 @@ import {
 } from "../groups/model.js";
 import { requestSync, isOwned } from "../groups/sync.js";
 import { createHash, randomUUID } from "node:crypto";
+import {
+  botMailbox,
+  displayMailAddresses,
+  reserveMailAddresses,
+} from "../bots/mail-addresses.js";
+import { inboxMailId, mailRetentionSeconds, type BotInboxes } from "../bots/mail.js";
 import { ZodError } from "zod";
 import {
   projectInput,
@@ -158,6 +164,7 @@ export class Service {
     readonly origin = "http://localhost:5173",
     readonly botAccount = "000000000000",
     readonly botEnrollmentEnabled = true,
+    readonly mail?: { domain: string; inboxes: BotInboxes },
   ) {}
   async handle(req: Request): Promise<Response> {
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -726,6 +733,58 @@ export class Service {
       ? bot.value.name
       : undefined;
   }
+  async botMail(req: Request, bot: Bot, webAdmin: boolean, message?: string) {
+    if (!this.mail) throw new HttpError(404, "Bot mail is unavailable");
+    const { domain, inboxes } = this.mail;
+    const box = req.query?.box ?? "inbox";
+    if (box !== "inbox" && box !== "admin")
+      throw new HttpError(400, "Invalid mailbox");
+    if (!webAdmin && box === "admin")
+      throw new HttpError(403, "This mailbox requires a DNT administrator");
+    if (message && !inboxMailId.test(message))
+      throw new HttpError(404, "Mail not found");
+    if (message && req.method === "DELETE" && !webAdmin) {
+      await inboxes.delete(bot.id, message);
+      return { status: 204, body: null };
+    }
+    if (req.method !== "GET")
+      throw new HttpError(405, "Unsupported mailbox operation");
+    if (message) {
+      const body = need(
+        await inboxes.get(bot.id, box === "admin", message),
+        "Mail not found",
+      );
+      if (webAdmin) {
+        const at = now();
+        await inboxes.store.commit([
+          {
+            row: {
+              pk: `BOT_MAIL_AUDIT#${bot.id}`,
+              sk: `${at}#${randomUUID()}`,
+              version: 1,
+              expiresAt: Math.floor(Date.now() / 1000) + mailRetentionSeconds,
+              value: { principal: req.principal, at, box, message },
+            },
+            expected: null,
+          },
+        ]);
+      }
+      return { status: 200, body };
+    }
+    const rawLimit = req.query?.limit ?? "25";
+    const cursor = req.query?.cursor;
+    if (!/^\d+$/.test(rawLimit) || +rawLimit < 1 || +rawLimit > 50)
+      throw new HttpError(400, "limit must be between 1 and 50");
+    if (cursor && !inboxMailId.test(cursor))
+      throw new HttpError(400, "Invalid cursor");
+    const page = await inboxes.list(bot.id, box === "admin", +rawLimit, cursor);
+    const addresses = displayMailAddresses(
+      await botMailbox(this.db, bot.id),
+      domain,
+      webAdmin,
+    );
+    return { status: 200, body: { ...page, addresses } };
+  }
   async bots(req: Request, path: string[]): Promise<Response> {
     if (
       !req.path.startsWith("/api/v1/") ||
@@ -794,6 +853,7 @@ export class Service {
             writes: [
               { row: row(botRegistry, botKey(id), bot), expected: null },
               await requestBotSync(this.db, id),
+              ...(await reserveMailAddresses(this.db, bot)),
             ],
           };
         },
@@ -823,6 +883,11 @@ export class Service {
     const bot = await this.db.get<Bot>(botRegistry, botKey(id));
     if (!bot || (!admin && !bot.value.bosses.includes(req.principal)))
       throw new HttpError(404, "Bot not found");
+    if (section === "mail" && path.length <= 3) {
+      if (!admin)
+        throw new HttpError(403, "Bot mail requires a DNT administrator");
+      return this.botMail(req, bot.value, true, subject);
+    }
     if (!section && method === "GET")
       return {
         status: 200,
@@ -935,6 +1000,9 @@ export class Service {
                 row: row(botRegistry, botKey(id), value),
                 expected: bot.version,
               },
+              ...(patch.name === undefined
+                ? []
+                : await reserveMailAddresses(this.db, value)),
             ],
           };
         },
@@ -1338,6 +1406,19 @@ export class Service {
       };
     }
     const activeBot = await this.requireActiveBot(req.principal);
+    if (
+      resource === "bots" &&
+      slug === "self" &&
+      child === "mail" &&
+      path.length <= 4
+    ) {
+      if (!activeBot || !req.path.startsWith("/agent/v1/"))
+        throw new HttpError(
+          403,
+          "This route requires an enrolled bot identity",
+        );
+      return this.botMail(req, activeBot.value, false, id);
+    }
     if (resource === "bots" && slug === "self" && !child && method === "GET") {
       if (!activeBot || !req.path.startsWith("/agent/v1/"))
         throw new HttpError(

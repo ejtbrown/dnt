@@ -83,6 +83,32 @@ test("human and agent routes require different authenticated mechanisms", () => 
     },
   });
 });
+test("inbound mail stores raw messages for 30 days before indexing SES recipients", () => {
+  serviceTemplate.hasResourceProperties("AWS::S3::Bucket", {
+    LifecycleConfiguration: {
+      Rules: [{ ExpirationInDays: 30, Prefix: "inbound/", Status: "Enabled" }],
+    },
+  });
+  serviceTemplate.hasResourceProperties("AWS::DynamoDB::Table", {
+    TimeToLiveSpecification: { AttributeName: "expiresAt", Enabled: true },
+  });
+  serviceTemplate.hasResourceProperties("AWS::SES::ReceiptRule", {
+    RuleSetName: "dnt-bot-mail",
+    Rule: Match.objectLike({
+      Recipients: [config.domain],
+      ScanEnabled: true,
+      Actions: [
+        { S3Action: Match.objectLike({ ObjectKeyPrefix: "inbound/" }) },
+        { LambdaAction: Match.objectLike({ InvocationType: "Event" }) },
+      ],
+    }),
+  });
+  serviceTemplate.hasResourceProperties("AWS::Route53::RecordSet", {
+    Name: config.domain,
+    Type: "MX",
+    ResourceRecords: [`10 inbound-smtp.${config.region}.amazonaws.com.`],
+  });
+});
 test("CloudFront never caches authenticated API responses or serves content objects directly", () => {
   serviceTemplate.hasResourceProperties("AWS::CloudFront::Distribution", {
     DistributionConfig: Match.objectLike({

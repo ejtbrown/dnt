@@ -13,6 +13,7 @@ import {
 } from "./avatar-drafts.js";
 import { CognitoDirectory } from "../groups/cognito.js";
 import { botRegistry } from "./model.js";
+import { ensureBotMailbox } from "./mail-addresses.js";
 import {
   enrolledBots,
   reconcileIntegration,
@@ -45,6 +46,19 @@ export async function handler(
 
   const bots = [];
   for await (const bot of enrolledBots(db)) bots.push(bot);
+  if (process.env.MAIL_DOMAIN) {
+    for (const bot of bots) {
+      if (bot.status !== "ready") continue;
+      try {
+        await ensureBotMailbox(db, bot.id);
+      } catch (error) {
+        console.error(
+          "Bot mailbox enrollment will retry",
+          error instanceof Error ? error.name : "Error",
+        );
+      }
+    }
+  }
   // Handle revocations before spending time on any new image generations.
   bots.sort((left, right) => {
     const retiring = (status: string) =>

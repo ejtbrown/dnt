@@ -51,3 +51,13 @@ await bundle({
   outfile: "dist/bot-integrations/index.js",
   sourcemap: true,
 });
+
+await bundle({
+  entryPoints: ["src/bots/mail-handler.ts"],
+  bundle: true,
+  platform: "node",
+  target: "node24",
+  format: "cjs",
+  outfile: "dist/bot-mail/index.js",
+  sourcemap: true,
+});

@@ -9,8 +9,10 @@ import {
   slackManagerSecret,
 } from "../src/bots/integrations.js";
 import { botEnrollmentPolicies } from "./bots.js";
+import { verifyBotMailDomain } from "./bot-mail.js";
 import { deploymentOidcSubject, type Config } from "./config.js";
 export const qualifier = "dntkit001";
+export const mailExecutionPolicy = "dnt-bot-mail-cloudformation";
 export class ToolingStack extends Stack {
   constructor(scope: Construct, id: string, config: Config, props: StackProps) {
     super(scope, id, { ...props, terminationProtection: true });
@@ -396,6 +398,18 @@ export class ToolingStack extends Stack {
       },
     );
     allow(["route53:GetChange"], ["arn:aws:route53:::change/*"]);
+    if (config.botMail) {
+      verifyBotMailDomain(this, config);
+      // SES receipt rule CRUD only supports region-wide IAM scoping.
+      new iam.ManagedPolicy(this, "MailExecutionPolicy", {
+        managedPolicyName: mailExecutionPolicy,
+        statements: [new iam.PolicyStatement({
+          actions: ["ses:CreateReceiptRuleSet", "ses:DeleteReceiptRuleSet", "ses:DescribeReceiptRuleSet",
+            "ses:CreateReceiptRule", "ses:UpdateReceiptRule", "ses:DeleteReceiptRule", "ses:DescribeReceiptRule"],
+          resources: ["*"], conditions: { StringEquals: { "aws:RequestedRegion": config.region } },
+        })],
+      });
+    }
     const oidc = iam.OpenIdConnectProvider.fromOpenIdConnectProviderArn(
       this,
       "GitHub",
@@ -444,6 +458,9 @@ export class ToolingStack extends Stack {
         resources: [arn("cognito-idp", config.region, "userpool/*")],
       }),
     );
+    if (config.botMail) deploy.addToPolicy(new iam.PolicyStatement({
+      actions: ["ses:GetEmailIdentity"], resources: [arn("ses", config.region, `identity/${config.domain}`)],
+    }));
     const runnerLogs = new logs.LogGroup(this, "RunnerLogs", {
       logGroupName: "/aws/codebuild/dnt-runner",
       retention: logs.RetentionDays.ONE_MONTH,

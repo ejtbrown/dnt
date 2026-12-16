@@ -1,5 +1,5 @@
 import { loadConfig } from "../infra/config.js";
-import { qualifier } from "../infra/tooling.js";
+import { mailExecutionPolicy, qualifier } from "../infra/tooling.js";
 import { cdk, aws, verifyAccount } from "./aws.js";
 const config = loadConfig();
 verifyAccount(config.account);
@@ -24,4 +24,8 @@ for (const region of new Set([config.region, "us-east-1"]))
     "--termination-protection",
     "--cloudformation-execution-policies",
     `arn:aws:iam::${config.account}:policy/dnt-cloudformation`,
+    ...(config.botMail && region === config.region ? [
+      "--cloudformation-execution-policies",
+      `arn:aws:iam::${config.account}:policy/${mailExecutionPolicy}`,
+    ] : []),
   ]);

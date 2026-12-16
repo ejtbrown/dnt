@@ -2,6 +2,7 @@
   "account": "264702148921",
   "region": "us-east-2",
   "domain": "dnt.ejtbrown.com",
+  "botMail": true,
   "zoneName": "ejtbrown.com",
   "hostedZoneId": "Z01151571IOVJIAJ9NOC7",
   "repository": "ejtbrown/dnt",
