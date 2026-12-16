@@ -12,6 +12,7 @@ import { UserPicker } from "./groups.js";
 import { useDraftState } from "./session-drafts.js";
 import { EmptyState } from "./empty-state.js";
 import { Dialog } from "./dialog.js";
+import { BotMail } from "./bot-mail.js";
 
 const statusLabels = {
   provisioning: "Provisioning IAM role",
@@ -230,6 +231,13 @@ export function BotsPage({
                 )}
               </dl>
             </details>
+            {admin && active.status === "ready" && (
+              <BotMail
+                key={`mail:${active.id}`}
+                bot={active.id}
+                version={active.version}
+              />
+            )}
             {active.status === "ready" && (
               <>
                 <BotForm

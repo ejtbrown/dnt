@@ -2583,6 +2583,20 @@ dialog.work-item-dialog .dialog-title {
   padding-top: 16px;
   border-top: 1px solid var(--line);
 }
+.bot-mail {
+  margin: 0 0 1rem;
+  overflow-wrap: anywhere;
+}
+.bot-mail summary { cursor: pointer; font-weight: 600; }
+.bot-mail dl { margin-block: 0.75rem; }
+.bot-mail dt { font-weight: 600; }
+.bot-mail dd { margin: 0 0 0.4rem; }
+.bot-mail-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.bot-mail-list { list-style: none; padding: 0; }
+.bot-mail-list li + li { margin-top: 0.35rem; }
+.bot-mail-list button { text-align: left; max-width: 100%; }
+.bot-mail :is(button[aria-pressed="true"]) { outline: 2px solid currentColor; outline-offset: -2px; }
+.bot-mail-message pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .bot-role {
   color: var(--muted);
   margin-bottom: 12px;

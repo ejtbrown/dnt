@@ -6,6 +6,7 @@ export const configSchema = z
     region: z.string().regex(/^[a-z]{2}-[a-z]+-\d$/),
     domain: z.string().regex(/^[a-z0-9.-]+$/),
     zoneName: z.string(),
+    botMail: z.boolean().optional(),
     hostedZoneId: z.string().regex(/^Z[A-Z0-9]+$/),
     repository: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
     repositoryOwnerId: z.string().regex(/^\d+$/),

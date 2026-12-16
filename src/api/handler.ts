@@ -12,6 +12,8 @@ import { Service, HttpError } from "./service.js";
 import { AccountNames } from "./names.js";
 import { authenticate } from "./auth.js";
 import { isPublicDocumentRequest } from "../shared/links.js";
+import { BotInboxes } from "../bots/mail.js";
+import { mailTextReader } from "../bots/mail-s3.js";
 const names = new AccountNames(process.env.COGNITO_POOL_ID!);
 const db = new DynamoStore(process.env.TABLE_NAME!);
 const service = new Service(
@@ -21,6 +23,15 @@ const service = new Service(
   process.env.PUBLIC_ORIGIN!,
   process.env.BOT_ACCOUNT!,
   process.env.BOT_ENROLLMENT_ENABLED === "true",
+  process.env.MAIL_DOMAIN && process.env.MAIL_TABLE && process.env.MAIL_BUCKET
+    ? {
+        domain: process.env.MAIL_DOMAIN,
+        inboxes: new BotInboxes(
+          new DynamoStore(process.env.MAIL_TABLE),
+          mailTextReader(process.env.MAIL_BUCKET),
+        ),
+      }
+    : undefined,
 );
 export async function handler(event: any) {
   const headers = {

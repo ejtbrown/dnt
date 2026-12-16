@@ -9,6 +9,86 @@ import {
   type AvatarDraft,
 } from "../../src/bots/avatar-drafts.js";
 import { admin, fixture } from "../mcp-fixtures.js";
+import { Service } from "../../src/api/service.js";
+import { MemoryStore } from "../../src/api/store.js";
+import { BotInboxes, indexReceivedMail } from "../../src/bots/mail.js";
+
+test("administrators can read mail delivered to a bot’s private admin address", async ({
+  page,
+}) => {
+  const f = fixture();
+  const inbox = new MemoryStore();
+  const domain = "dnt.ejtbrown.com";
+  const service = new Service(
+    f.serviceDb,
+    f.service.blobs,
+    f.service.directory,
+    undefined,
+    undefined,
+    true,
+    {
+      domain,
+      inboxes: new BotInboxes(
+        inbox,
+        async () => "Verify this account in your browser.",
+      ),
+    },
+  );
+  const result = await service.handle({
+    method: "POST",
+    path: "/api/v1/bots",
+    principal: admin,
+    headers: { "idempotency-key": randomUUID() },
+    body: { name: "CodeMonkey", soul: "", bosses: [admin] },
+  });
+  expect(result.status).toBe(202);
+  await synchronizeBot(
+    f.serviceDb,
+    { provision: async () => "profile", remove: async () => {} },
+    result.body.id,
+  );
+  await indexReceivedMail(f.serviceDb, inbox, domain, {
+    mail: {
+      messageId: "verification",
+      timestamp: new Date().toISOString(),
+      source: "service@example.test",
+      commonHeaders: { subject: "Confirm your email address" },
+    },
+    receipt: { recipients: [`codemonkey-admin@${domain}`] },
+  });
+  await page.route("**/api/v1/**", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const result = await service.handle({
+      method: req.method(),
+      path: url.pathname,
+      principal: admin,
+      headers: req.headers(),
+      query: Object.fromEntries(url.searchParams),
+    });
+    await route.fulfill({ status: result.status, json: result.body });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Bots", exact: true }).click();
+  await page
+    .getByRole("button", { name: /CodeMonkey Idle|CodeMonkey IAM role ready/ })
+    .click();
+  await page.getByText("Mail", { exact: true }).click();
+  await expect(
+    page.getByText(`codemonkey-admin@${domain}`, { exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: /Confirm your email address/ })
+    .click();
+  await expect(
+    page.getByText("Verify this account in your browser."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Bot inbox", exact: true }).click();
+  await expect(page.getByText("No mail on this page.")).toBeVisible();
+  await expect(
+    page.getByText("Verify this account in your browser."),
+  ).toHaveCount(0);
+});
 
 test("manage bot enrollment, project access, and deletion from DNT", async ({
   page,
