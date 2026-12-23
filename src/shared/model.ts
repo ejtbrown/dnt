@@ -57,6 +57,14 @@ export interface Attribution {
 export const attributionLabel = (value: Attribution) =>
   `${value.displayName ?? value.userName}${value.agentName ? ` via ${value.agentName}` : ""}`;
 
+export const sessionIdSchema = z
+  .uuid()
+  .toLowerCase()
+  .describe("The Codex session UUID controlling deployment.");
+export const sessionLockInput = z
+  .object({ sessionId: sessionIdSchema })
+  .strict();
+
 export const projectInput = z
   .object({
     slug: slugSchema,
@@ -163,6 +171,7 @@ export const memberInput = z
   .strict();
 
 export interface Project {
+  sessionLock?: string | null;
   deletedAt?: string;
   slackChannels?: string[];
   slackGeneralConversation?: boolean;
@@ -176,6 +185,8 @@ export interface Project {
   updatedAt: string;
 }
 export interface Membership {
+  // Present on active project listings.
+  sessionLock?: string | null;
   // Added only by project listings when an administrator includes deleted projects.
   deletedAt?: string;
   username?: string;

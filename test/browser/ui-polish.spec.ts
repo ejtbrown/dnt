@@ -326,3 +326,40 @@ test("switching from an administrative section falls back when the next project 
     page.locator("nav").getByRole("button", { name: "Members", exact: true }),
   ).toHaveCount(0);
 });
+
+test("session lock UUID can be copied and only locked projects have padlocks", async ({
+  page,
+  context,
+}) => {
+  const { call } = await setup(page);
+  const sessionId = randomUUID();
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/");
+  const status = page.getByRole("region", { name: "Session Lock" });
+  await expect(status).toContainText("Unlocked");
+  await call("PUT", "/projects/TWO/session-lock", { sessionId });
+  const picker = page.getByRole("button", { name: "Project", exact: true });
+  await picker.click();
+  const options = page.locator("#project-options");
+  const locked = options.getByRole("button", { name: /TWO/ });
+  await expect(
+    locked.getByRole("img", { name: "Session locked" }),
+  ).toBeVisible();
+  await expect(
+    options.getByRole("img", { name: "Session locked" }),
+  ).toHaveCount(1);
+  await locked.click();
+  await expect(status).toContainText(sessionId);
+  await status.getByRole("button", { name: "Copy session UUID" }).click();
+  await expect(status).toContainText("Copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    sessionId,
+  );
+  await call("DELETE", "/projects/TWO/session-lock/" + sessionId);
+  await picker.click();
+  await expect(status).toContainText("Unlocked");
+  await expect(
+    options.getByRole("img", { name: "Session locked" }),
+  ).toHaveCount(0);
+  await expect(status.getByRole("button")).toHaveCount(0);
+});

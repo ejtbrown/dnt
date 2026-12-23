@@ -2890,3 +2890,34 @@ dialog.work-item-dialog .dialog-title {
   color: inherit;
   border: 0;
 }
+
+.session-lock {
+  margin: 0 10px 8px;
+  color: var(--sidebar-muted);
+  font-size: 0.8rem;
+}
+.session-lock-label {
+  font-weight: 600;
+  margin-bottom: 3px;
+}
+.session-lock-value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sidebar-text);
+}
+.session-lock-value code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.session-lock-value button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 6px;
+  border: 1px solid var(--sidebar-line);
+  border-radius: 5px;
+  color: inherit;
+  background: var(--sidebar-control);
+}

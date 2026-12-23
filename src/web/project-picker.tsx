@@ -1,4 +1,4 @@
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, LockKeyhole } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 export type ProjectSignals = { attention: boolean; concept: boolean };
 export function ProjectPicker({
@@ -6,9 +6,11 @@ export function ProjectPicker({
   value,
   disabled,
   signals,
+  onOpen,
   onChange,
 }: {
-  projects: { slug: string; name: string }[];
+  projects: { slug: string; name: string; sessionLock?: string | null }[];
+  onOpen: () => void;
   value: string;
   disabled: boolean;
   signals: Record<string, ProjectSignals | undefined>;
@@ -72,7 +74,10 @@ export function ProjectPicker({
         disabled={disabled || projects.length === 0}
         aria-expanded={open}
         aria-controls="project-options"
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          if (!open) onOpen();
+          setOpen(!open);
+        }}
       >
         <span>
           {projects.find((p) => p.slug === value)?.name ??
@@ -99,6 +104,9 @@ export function ProjectPicker({
               }}
             >
               <span>{p.name}</span>
+              {p.sessionLock && (
+                <LockKeyhole size={14} role="img" aria-label="Session locked" />
+              )}
               {dots(p.slug)}
             </button>
           ))}

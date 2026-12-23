@@ -551,3 +551,46 @@ test("removing an assignee does not block unrelated task updates", async () => {
     400,
   );
 });
+
+test("project deployment locks serialize competing sessions and clear only the named holder", async () => {
+  const { request, db } = await setup();
+  const project = "/projects/ROOT";
+  const path = project + "/session-lock";
+  const a = randomUUID(),
+    b = randomUUID();
+  const claim = (sessionId: string, principal = maintainer) =>
+    request("PUT", path, { sessionId }, principal);
+  const clear = (sessionId: string, principal = maintainer) =>
+    request("DELETE", path + "/" + sessionId, undefined, principal);
+  // An existing project from before lock support has no field on disk.
+  delete db.rows.get(db.key("PROJECT#ROOT", "META"))!.value.sessionLock;
+  assert.deepEqual((await request("GET", path, undefined, user)).body, {
+    sessionLock: null,
+  });
+  assert.equal(
+    (await request("GET", path, undefined, "cognito:outsider")).status,
+    404,
+  );
+  assert.equal((await claim("invalid")).status, 400);
+  assert.equal((await claim(a, user)).status, 403);
+  assert.equal((await clear(a, user)).status, 403);
+  const results = await Promise.all([claim(a), claim(b)]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+  const holder = results.find((r) => r.status === 200)!.body.sessionLock;
+  const other = holder === a ? b : a;
+  assert.equal((await request("GET", project)).body.sessionLock, holder);
+  assert.equal(
+    (await request("GET", "/projects", undefined, user)).body.items[0]
+      .sessionLock,
+    holder,
+  );
+  const version = (await request("GET", project)).body.version;
+  assert.equal((await claim(holder.toUpperCase())).status, 200);
+  assert.equal((await clear(other)).status, 409);
+  assert.equal((await request("GET", project)).body.version, version);
+  assert.equal((await clear(holder)).body.sessionLock, null);
+  assert.equal((await clear(holder)).status, 200);
+  assert.equal((await claim(other)).body.sessionLock, other);
+  assert.equal((await clear(holder)).status, 409);
+  assert.deepEqual((await request("GET", path)).body, { sessionLock: other });
+});

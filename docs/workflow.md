@@ -51,3 +51,17 @@ The assignment picker searches project member names and saves the selected princ
 The sidebar Dependency View opens a 90vw by 90vh dialog for the selected project. It includes active Tasks, Epics and Initiatives and explicit dependency arrows from prerequisite to dependent; Done/Cancelled/deleted nodes are excluded. Related-item links are not blocking arrows. Nodes use green Implement, blue Concept, red Needs Attention; Implement nodes with any transitive Needs Attention prerequisite are orange, otherwise with any Concept prerequisite light blue. Attention takes precedence on multi-parent paths. Arrows use their source node color. Review uses a neutral color. External/inaccessible prerequisites are not fetched and are explicitly flagged as unrepresented; the view cannot establish that such work is unblocked. Cycles render defensively with warnings. Text labels, a legend and a navigable text list accompany colors and SVG.
 
 Project picker entries show independent red (Needs Attention) and blue (Concept) dots; both can appear. Status is based on complete currently accessible item listings loaded at project-list refresh, with the selected project updated on normal refresh. This is not a realtime subscription or authority to execute. Unknown/unloaded project status displays a question mark, not a false all-clear.
+
+## Project Session Lock
+
+The Session Lock records which Codex session coordinates deployment for the project. Before deploying, call `claim_project_session_lock` with the project key and your actual Codex session UUID as `sessionId`. If another UUID holds the lock, stop and check `get_project_session_lock`. After the deployment finishes, call `clear_project_session_lock` with the same UUID. Each MCP write also takes the usual `agentName`.
+
+| Operation | REST endpoint under /api/v1 or /agent/v1 | Permission |
+| --- | --- | --- |
+| Check | `GET /projects/{project}/session-lock` | Member |
+| Claim | `PUT /projects/{project}/session-lock` with `{"sessionId":"<UUID>"}` | Maintainer or Administrator |
+| Clear | `DELETE /projects/{project}/session-lock/{sessionId}` | Maintainer or Administrator |
+
+All three return `{"sessionLock":"<UUID>"}` or `{"sessionLock":null}`. Claims are atomic. Claiming again with the same UUID and clearing an already unlocked project both succeed. A claim or clear against a different holder returns HTTP 409. Locks persist until explicitly cleared. If a session ends unexpectedly, a Maintainer can read its UUID, confirm the deployment has stopped, and clear that specific holder.
+
+This is a cooperative deployment lock. Deployment clients must check the claim result before starting work. DNT records lock changes in project activity. Members can see and copy the current UUID above Board, and the project picker marks locked projects with a padlock.

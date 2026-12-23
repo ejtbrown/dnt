@@ -7,6 +7,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { loadConfig } from "../infra/config.js";
 import { aws, verifyAccount } from "./aws.js";
 import { DynamoStore } from "../src/api/aws-store.js";
+import { operations } from "../src/mcp/tools.js";
 import { hash } from "../src/mcp/oauth.js";
 
 // Operator-only integration test. Mint a short-lived authorization code for an
@@ -201,7 +202,7 @@ try {
   const anonymous = await connect();
   try {
     const tools = await anonymous.listTools();
-    assert.equal(tools.tools.length, 33);
+    assert.equal(tools.tools.length, operations.length + 2);
     for (const tool of tools.tools)
       assert.equal(
         !!tool.inputSchema.properties?.agentName,

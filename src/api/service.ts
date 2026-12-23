@@ -71,6 +71,8 @@ import { inboxMailId, mailRetentionSeconds, type BotInboxes } from "../bots/mail
 import { ZodError } from "zod";
 import {
   projectInput,
+  sessionLockInput,
+  sessionIdSchema,
   agentNameSchema,
   commentInput,
   commentImportInput,
@@ -1489,7 +1491,8 @@ export class Service {
               "META",
             );
             if (!project) return undefined;
-            if (!project.value.deletedAt) return m;
+            if (!project.value.deletedAt)
+              return { ...m, sessionLock: project.value.sessionLock ?? null };
             return includeDeleted === "true" && m.role === "Administrator"
               ? { ...m, deletedAt: project.value.deletedAt }
               : undefined;
@@ -1509,6 +1512,7 @@ export class Service {
           throw new HttpError(409, "Project slug already exists");
         const project: Project = {
           ...input,
+          sessionLock: null,
           sequence: 0,
           administrators: 1,
           version: 1,
@@ -1648,9 +1652,51 @@ export class Service {
     if (!child && method === "GET")
       return {
         status: 200,
-        body: project.value,
+        body: {
+          ...project.value,
+          sessionLock: project.value.sessionLock ?? null,
+        },
         headers: { etag: `"${project.version}"` },
       };
+    if (child === "session-lock") {
+      const sessionLock = project.value.sessionLock ?? null;
+      if (method === "GET" && path.length === 3)
+        return { status: 200, body: { sessionLock } };
+      const claim = method === "PUT" && path.length === 3;
+      const clear = method === "DELETE" && path.length === 4;
+      if (!claim && !clear) throw new HttpError(405, "Method not allowed");
+      this.requireRole(membership, "Maintainer");
+      const sessionId = claim
+        ? sessionLockInput.parse(req.body).sessionId
+        : sessionIdSchema.parse(id);
+      if (sessionLock !== null && sessionLock !== sessionId)
+        throw new HttpError(
+          409,
+          "Another Codex session holds the project lock",
+        );
+      const next = claim ? sessionId : null;
+      if (sessionLock === next) return { status: 200, body: { sessionLock } };
+      return this.mutate(req, membership, project, async () => ({
+        response: { status: 200, body: { sessionLock: next } },
+        action: claim
+          ? "project.session_lock.claimed"
+          : "project.session_lock.cleared",
+        target: slug,
+        before: { sessionLock },
+        after: { sessionLock: next },
+        writes: [
+          {
+            row: row(pk, "META", {
+              ...project.value,
+              sessionLock: next,
+              version: project.version + 1,
+              updatedAt: now(),
+            }),
+            expected: project.version,
+          },
+        ],
+      }));
+    }
     if (child === "repos" && path.length <= 4)
       return this.projectRepos(req, project, membership, id);
     if (child === "slack-channels" && path.length === 3) {
