@@ -26,6 +26,7 @@ import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
   BookOpen,
+  Copy,
   LayoutGrid,
   ListTree,
   Users,
@@ -131,6 +132,42 @@ function Byline({
       <bdi>{attributionLabel(attribution)}</bdi>
       <span className="muted"> · {attribution.source ?? "unknown source"}</span>
     </span>
+  );
+}
+
+function ProjectSessionLock({ sessionLock }: { sessionLock: string | null }) {
+  const [feedback, setFeedback] = useState("");
+  async function copy() {
+    if (!sessionLock) return;
+    try {
+      await navigator.clipboard.writeText(sessionLock);
+      setFeedback("Copied");
+    } catch {
+      setFeedback("Copy failed. Select the UUID to copy it manually.");
+    }
+  }
+  return (
+    <section className="session-lock" aria-label="Session Lock">
+      <div className="session-lock-label">Session Lock</div>
+      <div className="session-lock-value">
+        {sessionLock ? (
+          <>
+            <code>{sessionLock}</code>
+            <button
+              type="button"
+              aria-label="Copy session UUID"
+              title="Copy session UUID"
+              onClick={copy}
+            >
+              <Copy size={15} />
+            </button>
+          </>
+        ) : (
+          "Unlocked"
+        )}
+      </div>
+      <span role="status">{feedback}</span>
+    </section>
   );
 }
 
@@ -346,6 +383,33 @@ function App({
       setBusy(false);
     }
   }
+  const lockRefresh = useRef(0);
+  async function refreshSessionLocks() {
+    if (document.visibilityState === "hidden") return;
+    const generation = ++lockRefresh.current;
+    try {
+      const memberships = await all<Membership>("/projects");
+      if (generation !== lockRefresh.current) return;
+      const locks = new Map(memberships.map((m) => [m.project, m.sessionLock]));
+      setProjects((current) =>
+        current.map((p) =>
+          locks.has(p.slug) ? { ...p, sessionLock: locks.get(p.slug) } : p,
+        ),
+      );
+    } catch {
+      // Keep the last successful observation and retry on the next refresh.
+    }
+  }
+  useEffect(() => {
+    if (!ready || !authed) return;
+    const timer = window.setInterval(refreshSessionLocks, 30_000);
+    window.addEventListener("focus", refreshSessionLocks);
+    return () => {
+      ++lockRefresh.current;
+      clearInterval(timer);
+      window.removeEventListener("focus", refreshSessionLocks);
+    };
+  }, [ready, authed]);
   async function loadProjects(preferred?: string) {
     const [identity, memberships] = await Promise.all([
       api<Me>("/me"),
@@ -785,6 +849,7 @@ function App({
           value={slug}
           disabled={busy || editDoc}
           signals={projectSignals}
+          onOpen={refreshSessionLocks}
           onChange={(value) => {
             navigate("/");
             setShowBots(false);
@@ -810,6 +875,12 @@ function App({
             if (e.key === "Escape" && navigationOpen) closeNavigation();
           }}
         >
+          {project && (
+            <ProjectSessionLock
+              key={`${slug}/${project.sessionLock ?? ""}`}
+              sessionLock={project.sessionLock ?? null}
+            />
+          )}
           <nav aria-label="Project sections">
             {(
               [

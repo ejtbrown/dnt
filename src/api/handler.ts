@@ -91,7 +91,7 @@ export async function handler(event: any) {
       origin: event.rawPath.startsWith("/agent/") ? "agent" : "web",
       userName:
         principal.startsWith("cognito:") &&
-        ["POST", "PATCH", "DELETE"].includes(event.requestContext.http.method)
+        ["POST", "PUT", "PATCH", "DELETE"].includes(event.requestContext.http.method)
           ? await names.resolve(
               principal,
               event.requestContext.authorizer?.jwt?.claims?.username,

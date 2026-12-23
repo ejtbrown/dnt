@@ -172,6 +172,20 @@ test("MCP exposes the full project, hierarchy, workflow, assignment, docs/histor
       1,
     );
     assert.equal((await call("get_project", { project: "ROOT" })).name, "Root");
+    const lock = { project: "ROOT", sessionId: randomUUID() };
+    assert.equal(
+      (await call("get_project_session_lock", { project: lock.project }))
+        .sessionLock,
+      null,
+    );
+    assert.equal(
+      (await call("claim_project_session_lock", lock)).sessionLock,
+      lock.sessionId,
+    );
+    assert.equal(
+      (await call("clear_project_session_lock", lock)).sessionLock,
+      null,
+    );
     const repo = await call("add_project_repo", {
       project: "ROOT",
       input: { repository: "example/app" },

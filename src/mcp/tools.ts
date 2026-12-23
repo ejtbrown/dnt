@@ -11,6 +11,7 @@ import {
   labelSchema,
   memberInput,
   projectInput,
+  sessionIdSchema,
   principalSchema,
   agentNameSchema,
   commentInput,
@@ -251,6 +252,34 @@ export const operations: Operation[] = [
       "List the GitHub repositories owned by this project. Use this registry to resolve which repositories belong to a project.",
     schema: z.object({ project, ...pagination }).strict(),
     path: (a) => `${projectPath(a)}/repos`,
+  },
+  {
+    name: "get_project_session_lock",
+    operationId: "getProjectSessionLock",
+    description:
+      "Check deployment ownership. sessionLock is the holding Codex session UUID, or null when unlocked.",
+    method: "GET",
+    schema: z.object({ project }).strict(),
+    path: (a) => `${projectPath(a)}/session-lock`,
+  },
+  {
+    name: "claim_project_session_lock",
+    operationId: "claimProjectSessionLock",
+    description:
+      "Before deploying, atomically claim the project with your actual Codex session UUID. Repeating your claim succeeds. Another holder returns a conflict. Maintainer required.",
+    method: "PUT",
+    schema: z.object({ project, sessionId: sessionIdSchema }).strict(),
+    path: (a) => `${projectPath(a)}/session-lock`,
+    body: (a) => ({ sessionId: a.sessionId }),
+  },
+  {
+    name: "clear_project_session_lock",
+    operationId: "clearProjectSessionLock",
+    description:
+      "Release deployment ownership by specifying the UUID to clear. An unlocked project succeeds, and a different current UUID returns a conflict. Maintainer required.",
+    method: "DELETE",
+    schema: z.object({ project, sessionId: sessionIdSchema }).strict(),
+    path: (a) => `${projectPath(a)}/session-lock/${e(a.sessionId)}`,
   },
   {
     name: "get_project_repo",

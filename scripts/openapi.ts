@@ -16,6 +16,7 @@ import {
   labelSchema,
   memberInput,
   projectInput,
+  sessionLockInput,
   roles,
   states,
   kinds,
@@ -30,6 +31,7 @@ const object = (
   required = Object.keys(properties),
 ) => ({ type: "object", properties, required, additionalProperties: false });
 const slackChannels = z.toJSONSchema(slackChannelsInput.shape.channels);
+const sessionLock = { type: ["string", "null"], format: "uuid" };
 const project = object({
   slug: string,
   name: string,
@@ -40,6 +42,7 @@ const project = object({
   createdAt: date,
   updatedAt: date,
 });
+(project.properties as Record<string, unknown>).sessionLock = sessionLock;
 (project.properties as Record<string, unknown>).deletedAt = date;
 (project.properties as Record<string, unknown>).slackChannels = slackChannels;
 (project.properties as Record<string, unknown>).slackGeneralConversation = {
@@ -51,6 +54,7 @@ const membership = object({
   role: { enum: roles },
   version,
 });
+(membership.properties as Record<string, unknown>).sessionLock = sessionLock;
 (membership.properties as Record<string, unknown>).deletedAt = date;
 for (const key of ["username", "name", "email"])
   (membership.properties as Record<string, unknown>)[key] = string;
@@ -466,6 +470,7 @@ const schemas: Record<string, unknown> = {
     sync: ref("GroupSync"),
   }),
   GroupSyncQueued: object({ project: string, status: { const: "pending" } }),
+  SessionLock: object({ sessionLock }),
   Membership: membership,
   Assignee: object({ principal: string, name: string }),
   WorkItem: item,
@@ -505,6 +510,7 @@ const schemas: Record<string, unknown> = {
 };
 for (const [name, schema] of Object.entries({
   ProjectInput: projectInput,
+  SessionLockInput: sessionLockInput,
   CommentInput: commentInput,
   CommentPatch: commentPatch,
   CommentImportInput: commentImportInput,
@@ -536,7 +542,9 @@ const pathParameter = (name: string) => ({
   required: true,
   schema: ["tree", "role"].includes(name)
     ? { type: "string", enum: roles }
-    : string,
+    : name === "sessionId"
+      ? { type: "string", format: "uuid" }
+      : string,
 });
 const header = (name: string, required: boolean, description: string) => ({
   name,
@@ -762,6 +770,30 @@ route(
   "getProject",
   "Read a project; membership required",
   "Project",
+);
+route(
+  "/projects/{project}/session-lock",
+  "get",
+  "getProjectSessionLock",
+  "Read the current deployment session UUID or null",
+  "SessionLock",
+);
+route(
+  "/projects/{project}/session-lock",
+  "put",
+  "claimProjectSessionLock",
+  "Claim an unlocked project or confirm the same session; Maintainer required, another holder returns 409",
+  "SessionLock",
+  "SessionLockInput",
+);
+route(
+  "/projects/{project}/session-lock/{sessionId}",
+  "delete",
+  "clearProjectSessionLock",
+  "Clear the specified session lock; Maintainer required, another holder returns 409",
+  "SessionLock",
+  undefined,
+  { status: 200 },
 );
 route(
   "/projects/{project}/items",
