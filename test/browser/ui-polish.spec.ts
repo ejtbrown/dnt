@@ -220,7 +220,7 @@ test("Planning search reveals matching tasks and keeps their parent groups", asy
   await initiativeToggle.press("Enter");
   await expect(taskRow).toBeHidden();
 
-  const search = page.getByRole("textbox", { name: "Find work items" });
+  const search = page.getByLabel("Find work items");
   await search.fill(task.id);
   await expect(initiativeToggle).toHaveAttribute("aria-expanded", "true");
   await expect(epicToggle).toBeVisible();
@@ -244,7 +244,7 @@ test("empty work views show their relevant actions", async ({ page }) => {
   await expect(
     page.getByRole("button", { name: new RegExp(task.id) }),
   ).toBeVisible();
-  const search = page.getByRole("textbox", { name: "Find work items" });
+  const search = page.getByLabel("Find work items");
   await search.fill("unmatched task");
   await expect(
     page.getByRole("heading", { name: "No matching tasks" }),

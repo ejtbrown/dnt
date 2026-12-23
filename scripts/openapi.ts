@@ -12,6 +12,8 @@ import {
   docPatch,
   itemInput,
   itemPatch,
+  itemLabels,
+  labelSchema,
   memberInput,
   projectInput,
   roles,
@@ -69,6 +71,7 @@ const item = object(
       description: "Registered name of the assigned bot, when available.",
     },
     dueDate: { type: ["string", "null"], format: "date" },
+    labels: z.toJSONSchema(itemLabels),
     dependencies: { type: "array", items: string },
     relatedTasks: { type: "array", items: string },
     deletedAt: date,
@@ -88,6 +91,7 @@ const item = object(
     "title",
     "description",
     "assignee",
+    "labels",
     "version",
     "createdAt",
     "updatedAt",
@@ -587,6 +591,14 @@ function route(
         description: "Pass nextCursor unchanged from the previous page.",
       },
     );
+  if (operationId === "listWorkItems")
+    parameters.push({
+      name: "label",
+      in: "query",
+      schema: z.toJSONSchema(labelSchema),
+      description:
+        "Exact case-insensitive label. Follow nextCursor even when a filtered page is empty.",
+    });
   if (path.includes("/mail")) {
     if (options.paginated) {
       const limit = parameters.find((p: any) => p.name === "limit") as any;

@@ -2,6 +2,12 @@
 
 Tasks support Concept, Implement, Needs Attention, Review, Done and Cancelled. Review remains for compatibility; it does not replace Cancelled. Optional `dueDate` is a real calendar date `YYYY-MM-DD` or null. `dependencies` and `relatedTasks` contain unique full work item IDs and are supported on Initiatives, Epics and Tasks. The legacy field name `relatedTasks` is retained for API compatibility. References require current membership in both projects, exclude self/duplicates and deleted targets, and dependencies must remain acyclic. Concurrent cross-project changes are protected by project-version checks. Relations do not grant access to the target project; losing that membership does not make its content readable.
 
+## Ticket labels
+
+In an initiative, epic, or task, use **Details → Labels** to enter a label or choose one already used in the project. Press Enter or **Add label** to enter another. Save the ticket to keep the changes. In Board or Hierarchy search, enter `label:release` for an exact match.
+
+Create and update accept a `labels` array with up to 50 distinct, single-word labels of up to 64 characters each. Matching ignores case. Omit the field on update to keep the current labels, or send `[]` to clear them. Filter the work-item list with `?label=release` or pass `label` to the MCP `list_work_items` tool. Follow every `nextCursor`, including after empty filtered pages.
+
 ## Immutable evidence
 
 Every new or updated work item has a retained version snapshot. `GET /projects/{project}/items/{id}/revisions` and `/revisions/{version}` return exact scope, state and attribution. On the first edit of an old item, the last pre-upgrade snapshot is preserved; earlier unknown history is not invented. Audit events retain before/after data and changed fields for content mutations. Soft-deleted work items retain history and are excluded from normal work listings. Parent deletion rejects live children. Document deletion continues to retain underlying blobs/revisions but has no general undelete UI; do not use deletion as cancellation.

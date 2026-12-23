@@ -81,6 +81,7 @@ import {
   type Attribution,
   itemInput,
   itemPatch,
+  labelSchema,
   docInput,
   docPatch,
   memberInput,
@@ -251,7 +252,10 @@ export class Service {
         value.kind
       ) {
         result.url = `${this.origin}${itemLink(value.id)}`;
-        if (displayNames) showBotName(result, "assigneeName", value.assignee);
+        if (displayNames) {
+          result.labels ??= [];
+          showBotName(result, "assigneeName", value.assignee);
+        }
       }
       if (
         typeof value.itemId === "string" &&
@@ -2572,11 +2576,17 @@ export class Service {
     };
   }
   async itemPage(pk: string, req: Request, project: Row<Project>) {
+    const label = labelSchema.optional().parse(req.query?.label)?.toLowerCase();
     const result = await this.page<WorkItem>(pk, "ITEM#", req);
     return {
       ...result,
       items: await this.derivedItems(
-        result.items.filter((item) => !item.deletedAt),
+        result.items.filter(
+          (item) =>
+            !item.deletedAt &&
+            (!label ||
+              item.labels?.some((value) => value.toLowerCase() === label)),
+        ),
         req,
         project,
       ),

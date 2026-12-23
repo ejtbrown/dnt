@@ -8,6 +8,12 @@ import {
 } from "./document-versions.js";
 import { useDraftState, hasRestoredDrafts } from "./session-drafts.js";
 import { DependencyView } from "./dependency-view.js";
+import {
+  LabelChips,
+  LabelEditor,
+  projectLabels,
+  withPendingLabel,
+} from "./item-labels.js";
 import { PlanningHierarchy } from "./planning.js";
 import { EmptyState } from "./empty-state.js";
 import { Dialog } from "./dialog.js";
@@ -599,9 +605,16 @@ function App({
       navigationToggle.current.focus();
   }
   const query = search.trim().toLowerCase();
+  const exactLabel = query.startsWith("label:")
+    ? query.slice(6).trim()
+    : undefined;
   const filtered = items.filter((item) =>
-    `${item.id} ${item.title}`.toLowerCase().includes(query),
+    exactLabel === undefined
+      ? `${item.id} ${item.title}`.toLowerCase().includes(query) ||
+        item.labels?.some((label) => label.toLowerCase().includes(query))
+      : item.labels?.some((label) => label.toLowerCase() === exactLabel),
   );
+  const labelOptions = React.useMemo(() => projectLabels(items), [items]);
   const tasks = filtered.filter((i) => i.kind === "Task");
   const matchCount = tab === "Board" ? tasks.length : filtered.length;
   const projectTasks = items.filter((i) => i.kind === "Task");
@@ -1082,6 +1095,7 @@ function App({
                       <label className="search">
                         <Search size={16} />
                         <input
+                          list="work-label-filters"
                           ref={searchInput}
                           aria-label="Find work items"
                           placeholder={
@@ -1090,6 +1104,11 @@ function App({
                           value={search}
                           onChange={(e) => setSearch(e.target.value)}
                         />
+                        <datalist id="work-label-filters">
+                          {labelOptions.map((label) => (
+                            <option key={label} value={`label:${label}`} />
+                          ))}
+                        </datalist>
                         {query && (
                           <span aria-live="polite" aria-atomic="true">
                             {matchCount}{" "}
@@ -1112,7 +1131,7 @@ function App({
                     title={query ? "No matching tasks" : "No tasks yet"}
                     description={
                       query
-                        ? "Search by task title or ID."
+                        ? "Search by task title, ID, or label."
                         : !canWrite
                           ? "Tasks will appear here as work is added to this project."
                           : items.length
@@ -1207,6 +1226,7 @@ function App({
                                     />
                                   </div>
                                   <h3>{item.title}</h3>
+                                  <LabelChips labels={item.labels} />
                                   <div className="card-parent">
                                     <Layers size={13} aria-hidden="true" />
                                     <span>
@@ -1876,6 +1896,7 @@ function App({
                 header={itemHeader}
                 key={`form:${editItem?.id ?? "new"}`}
                 initial={editItem}
+                labelOptions={labelOptions}
                 project={slug}
                 items={items}
                 role={role}
@@ -2082,6 +2103,7 @@ function ItemForm({
   project,
   initial,
   items,
+  labelOptions,
   role,
   save,
   busy,
@@ -2090,6 +2112,7 @@ function ItemForm({
   project: string;
   initial?: WorkItem;
   items: WorkItem[];
+  labelOptions: string[];
   role: Role;
   save: (body: any, key: string) => void;
   busy: boolean;
@@ -2129,6 +2152,14 @@ function ItemForm({
   const [assignee, setAssignee] = useDraftState(
     draftKey + ":assignee",
     initial?.assignee ?? "",
+  );
+  const [labels, setLabels] = useDraftState<string[]>(
+    draftKey + ":labels",
+    initial?.labels ?? [],
+  );
+  const [pendingLabel, setPendingLabel] = useDraftState(
+    draftKey + ":pendingLabel",
+    "",
   );
   const [dueDate, setDueDate] = useDraftState(
     draftKey + ":dueDate",
@@ -2174,6 +2205,7 @@ function ItemForm({
       JSON.stringify(initial.relatedTasks ?? [])
       ? { relatedTasks: taskIds(relatedTasks) }
       : {}),
+    labels: withPendingLabel(labels, pendingLabel),
     assignee: assignee || null,
   };
   const key = useRequestKey(body, draftKey);
@@ -2318,6 +2350,14 @@ function ItemForm({
               initial?.assignee === assignee ? initial.assigneeName : undefined
             }
             onChange={setAssignee}
+            readOnly={readOnly}
+          />
+          <LabelEditor
+            labels={labels}
+            pending={pendingLabel}
+            setLabels={setLabels}
+            setPending={setPendingLabel}
+            suggestions={labelOptions}
             readOnly={readOnly}
           />
           <section aria-label="Work item scheduling and links">

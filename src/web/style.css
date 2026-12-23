@@ -2862,3 +2862,31 @@ dialog.work-item-dialog .dialog-title {
     min-width: min(100%, 140px);
   }
 }
+
+.item-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-block: 0.25rem;
+}
+.item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  padding: 0.1rem 0.45rem;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.item-label button {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem;
+  background: transparent;
+  color: inherit;
+  border: 0;
+}
