@@ -33,7 +33,7 @@ import * as acm from "aws-cdk-lib/aws-certificatemanager";
 import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
 import {
   avatarPreviewPrefix,
-  openAISecret,
+  avatarOpenAISecret,
   slackBotSecretPrefix,
   slackManagerSecret,
 } from "../src/bots/integrations.js";
@@ -346,7 +346,7 @@ export class AppStack extends Stack {
       new iam.PolicyStatement({
         actions: ["secretsmanager:GetSecretValue"],
         resources: [
-          secretArn(openAISecret + "-??????"),
+          secretArn(avatarOpenAISecret + "-??????"),
           secretArn(slackManagerSecret + "-??????"),
           secretArn(slackBotSecretPrefix + "*"),
         ],

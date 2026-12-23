@@ -7,7 +7,7 @@ import {
 } from "@aws-sdk/client-secrets-manager";
 import { z } from "zod";
 import {
-  openAISecret,
+  avatarOpenAISecret,
   slackBotSecretPrefix,
   slackManagerSecret,
   slackUserId,
@@ -57,7 +57,7 @@ export class IntegrationSecrets {
   }
 
   async openAIKey() {
-    const secret = await this.read(openAISecret);
+    const secret = await this.read(avatarOpenAISecret);
     if (!secret) return;
     if (!secret.trim().startsWith("{")) return secret.trim();
     const config = JSON.parse(secret);

@@ -133,7 +133,7 @@ Ordinary reloads and private entry points also try `prompt=none` once. A per-tab
 
 ### Bot avatars and Slack
 
-The bot integration worker checks DNT once per minute when idle. It generates a square cartoon PNG from the bot name and SOUL.md using the OpenAI Images API. DNT stores the PNG in its private content bucket and loads it on the bot's page for administrators and the bot's bosses. The image stays with that identity after later profile edits. The worker uses the existing `dnt/openclaw/openai` secret.
+The bot integration worker checks DNT once per minute when idle. It generates a square cartoon PNG from the bot name and SOUL.md using the OpenAI Images API. DNT stores the PNG in its private content bucket and loads it on the bot's page for administrators and the bot's bosses. The image stays with that identity after later profile edits. Store the dedicated avatar-generation API key in Secrets Manager in us-east-2 under `dnt/avatars/openai`. Skully uses a separate API key stored under `dnt/openclaw/openai`.
 
 To turn on automatic Slack enrollment, create a private **DNT Bot Manager** app in the project workspace and authorize it once with a workspace-level user who can install apps, invite and remove members, and belongs to the project channels. Give its user token the following scopes.
 

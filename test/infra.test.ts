@@ -24,6 +24,31 @@ iam.PermissionsBoundary.of(service).apply(
 const dataTemplate = Template.fromStack(data);
 const serviceTemplate = Template.fromStack(service);
 const toolingTemplate = Template.fromStack(tooling);
+test("avatar generation has its own OpenAI credential in both IAM policies", () => {
+  const avatarArn = `arn:aws:secretsmanager:${config.region}:${config.account}:secret:dnt/avatars/openai-??????`;
+  const runtimeBoundary = Object.values(
+    toolingTemplate.findResources("AWS::IAM::ManagedPolicy"),
+  ).find(
+    (policy) => policy.Properties.ManagedPolicyName === "dnt-runtime-boundary",
+  );
+  const avatarPolicy = Object.entries(
+    serviceTemplate.findResources("AWS::IAM::Policy"),
+  ).find(([id]) =>
+    id.startsWith("BotIntegrationsServiceRoleDefaultPolicy"),
+  )?.[1];
+  for (const policy of [runtimeBoundary, avatarPolicy]) {
+    assert.ok(policy);
+    const statements = policy.Properties.PolicyDocument.Statement;
+    assert.ok(
+      statements.some(
+        (statement: { Action: string | string[]; Resource: string | string[] }) =>
+          [statement.Action].flat().includes("secretsmanager:GetSecretValue") &&
+          [statement.Resource].flat().includes(avatarArn),
+      ),
+    );
+    assert.ok(!JSON.stringify(statements).includes("secret:dnt/openclaw/openai"));
+  }
+});
 test("data is retained and recoverable, with no idle compute infrastructure", () => {
   dataTemplate.hasResource("AWS::DynamoDB::Table", {
     DeletionPolicy: "Retain",
