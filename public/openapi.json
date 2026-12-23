@@ -806,6 +806,17 @@
               "type": "string"
             },
             "description": "Pass nextCursor unchanged from the previous page."
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "description": "Exact case-insensitive label. Follow nextCursor even when a filtered page is empty."
           }
         ],
         "responses": {
@@ -13039,6 +13050,17 @@
             ],
             "format": "date"
           },
+          "labels": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "description": "Up to 50 case-insensitive labels, each 1–64 characters. Use hyphens between words."
+          },
           "dependencies": {
             "type": "array",
             "items": {
@@ -13084,6 +13106,7 @@
           "title",
           "description",
           "assignee",
+          "labels",
           "version",
           "createdAt",
           "updatedAt",
@@ -13607,6 +13630,17 @@
               }
             ]
           },
+          "labels": {
+            "default": [],
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "description": "Up to 50 case-insensitive labels, each 1–64 characters. Use hyphens between words."
+          },
           "dependencies": {
             "default": [],
             "maxItems": 50,
@@ -13690,6 +13724,16 @@
                 "type": "null"
               }
             ]
+          },
+          "labels": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "description": "Up to 50 case-insensitive labels, each 1–64 characters. Use hyphens between words."
           },
           "dependencies": {
             "maxItems": 50,

@@ -69,6 +69,27 @@ const taskLinks = z
   .array(taskId)
   .max(50)
   .refine((v) => new Set(v).size === v.length, "Duplicate work item links");
+export const labelSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .refine(
+    (value) => !/[\s,\p{Cc}\p{Cf}]/u.test(value),
+    "Labels must be single words without commas or control characters",
+  );
+export const itemLabels = z
+  .array(labelSchema)
+  .max(50)
+  .refine(
+    (labels) =>
+      new Set(labels.map((label) => label.toLowerCase())).size ===
+      labels.length,
+    "Labels must be unique ignoring case",
+  )
+  .describe(
+    "Up to 50 case-insensitive labels, each 1–64 characters. Use hyphens between words.",
+  );
 const dueDate = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -94,6 +115,7 @@ export const itemInput = z
     state: z.enum(states).optional(),
     assignee: principalSchema.nullable().default(null),
     dueDate: dueDate.nullable().optional(),
+    labels: itemLabels.default([]),
     dependencies: taskLinks.default([]),
     relatedTasks: taskLinks.default([]),
   })
@@ -106,6 +128,7 @@ export const itemPatch = z
     state: z.enum(states).optional(),
     assignee: principalSchema.nullable().optional(),
     dueDate: dueDate.nullable().optional(),
+    labels: itemLabels.optional(),
     dependencies: taskLinks.optional(),
     relatedTasks: taskLinks.optional(),
   })
@@ -175,6 +198,7 @@ export interface WorkItem {
   assignee: string | null;
   assigneeName?: string;
   dueDate?: string | null;
+  labels?: string[];
   dependencies?: string[];
   relatedTasks?: string[];
   deletedAt?: string;

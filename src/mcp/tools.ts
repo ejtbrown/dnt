@@ -8,6 +8,7 @@ import {
   docPatch,
   itemInput,
   itemPatch,
+  labelSchema,
   memberInput,
   projectInput,
   principalSchema,
@@ -296,8 +297,10 @@ export const operations: Operation[] = [
     operationId: "listWorkItems",
     method: "GET",
     description:
-      "Use this to view the Initiative → Epic → Task hierarchy and task board states. All types share project ordinals. Paginate all results, then group by parentId or state.",
-    schema: z.object({ project, ...pagination }).strict(),
+      "Use this to view the Initiative → Epic → Task hierarchy and task board states. All types share project ordinals. Optionally filter by exact case-insensitive label. Follow nextCursor even on empty pages.",
+    schema: z
+      .object({ project, label: labelSchema.optional(), ...pagination })
+      .strict(),
     path: itemPath,
   },
   {
@@ -305,7 +308,7 @@ export const operations: Operation[] = [
     operationId: "createWorkItem",
     method: "POST",
     description:
-      "Use this to create an Initiative, Epic, or Task. Initiatives have no parent; Epics require an Initiative; Tasks require an Epic in the same project. Maintainer is required for all work item creation. Assignment must reference a project member. Optional input.ordinal preserves an exact source ticket number; collisions fail and the automatic counter never decreases. Dependencies and relatedTasks may reference any work item kind. Epic/Initiative states are derived from descendant Tasks, never assigned.",
+      "Use this to create an Initiative, Epic, or Task. Initiatives have no parent; Epics require an Initiative; Tasks require an Epic in the same project. Maintainer is required for all work item creation. Assignment must reference a project member. Optional input.labels sets free-form ticket labels. Optional input.ordinal preserves an exact source ticket number; collisions fail and the automatic counter never decreases. Dependencies and relatedTasks may reference any work item kind. Epic/Initiative states are derived from descendant Tasks, never assigned.",
     schema: z.object({ project, input: itemInput, idempotencyKey }).strict(),
     path: itemPath,
     body: (a) => a.input,
@@ -324,7 +327,7 @@ export const operations: Operation[] = [
     operationId: "updateWorkItem",
     method: "PATCH",
     description:
-      "Use this to edit title/description, assign or unassign, move to a compatible parent, or move a Task among Concept, Implement, Needs Attention, Review, Done, and Cancelled. Dependencies and relatedTasks support all work item kinds. Epic/Initiative states are read-only rollups of descendant Tasks. kind and ordinal are immutable. Requires the latest version.",
+      "Use this to edit title/description, assign or unassign, move to a compatible parent, or move a Task among Concept, Implement, Needs Attention, Review, Done, and Cancelled. patch.labels replaces all labels, and [] clears them. Dependencies and relatedTasks support all work item kinds. Epic/Initiative states are read-only rollups of descendant Tasks. kind and ordinal are immutable. Requires the latest version.",
     schema: z
       .object({ project, id, patch: itemPatch, expectedVersion })
       .strict(),
@@ -751,6 +754,7 @@ export function createMcpServer(
               ...(a.includeDeleted !== undefined
                 ? { includeDeleted: String(a.includeDeleted) }
                 : {}),
+              ...(a.label !== undefined ? { label: a.label } : {}),
               ...(a.search !== undefined ? { search: a.search } : {}),
               ...(a.limit ? { limit: String(a.limit) } : {}),
               ...(a.cursor ? { cursor: a.cursor } : {}),

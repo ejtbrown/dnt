@@ -57,6 +57,8 @@ export function ItemHistory({ item }: { item: WorkItem }) {
               <dl>
                 <dt>Parent</dt>
                 <dd>{r.parentId ?? "None"}</dd>
+                <dt>Labels</dt>
+                <dd>{r.labels?.join(", ") || "None"}</dd>
                 <dt>Assignee</dt>
                 <dd>{r.assigneeName ?? r.assignee ?? "Unassigned"}</dd>
                 {r.kind === "Task" && (

@@ -84,13 +84,24 @@ test("task relationships, immutable history, threaded decisions and read-only us
   });
   await page.goto(`/t/${task.id}`);
   await page.getByLabel("Due date (optional)").fill("2026-12-31");
+  const labels = page.getByRole("combobox", { name: "Labels", exact: true });
+  await labels.fill("outdated");
+  await labels.press("Enter");
+  await page.getByRole("button", { name: "Remove label outdated" }).click();
+  await labels.fill("release");
   await page.getByLabel("Depends on work items").fill(upstream.id);
   await page
     .getByRole("combobox", { name: "State", exact: true })
     .selectOption("Cancelled");
   await page.getByRole("button", { name: "Save changes", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  const search = page.getByLabel("Find work items");
+  await search.fill("label:RELEASE");
+  await expect(page.getByRole("button", { name: /Upstream/ })).toHaveCount(0);
   await page.getByRole("button", { name: /Target/ }).click();
+  await expect(
+    page.getByRole("button", { name: "Remove label release" }),
+  ).toBeVisible();
   await expect(page.getByLabel("Due date (optional)")).toHaveValue(
     "2026-12-31",
   );

@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { ArrowUpRight, ChevronRight, Layers, Plus, Search } from "lucide-react";
 import type { State, WorkItem } from "../shared/model.js";
+import { LabelChips } from "./item-labels.js";
 import { EmptyState } from "./empty-state.js";
 
 type OpenItem = (item: WorkItem) => void;
@@ -65,6 +66,7 @@ function PlanningGroup({
               <code>{item.id}</code>
             </span>
             <strong>{item.title}</strong>
+            <LabelChips labels={item.labels} />
           </span>
         </button>
         <div className="planning-group-meta">
@@ -177,6 +179,7 @@ export function PlanningHierarchy({
                     <span className="planning-identity">
                       <code className="planning-meta">{task.id}</code>
                       <strong>{task.title}</strong>
+                      <LabelChips labels={task.labels} />
                     </span>
                     <PlanningState state={task.state ?? "Concept"} />
                     <ArrowUpRight size={15} aria-hidden="true" />
@@ -198,7 +201,7 @@ export function PlanningHierarchy({
           title={query ? "No matching work items" : "No initiatives yet"}
           description={
             query
-              ? "Search by work item title or ID."
+              ? "Search by work item title, ID, or label."
               : canWrite
                 ? "Create an initiative, then organize its epics and tasks."
                 : "Initiatives will appear here as work is added to the project."

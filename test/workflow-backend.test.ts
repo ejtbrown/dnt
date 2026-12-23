@@ -63,7 +63,7 @@ async function fixture() {
       { kind: "Task", title, parentId: e.id, ...extra },
       maintainer,
     );
-  return { call, db, admin, maintainer, user, e, create };
+  return { call, db, service, admin, maintainer, user, e, create };
 }
 test("immutable task snapshots, state changes and deletion retain exact scope and audit", async () => {
   const { call, create, maintainer, db } = await fixture();
@@ -718,5 +718,56 @@ test("pre-upgrade idempotent retries retain original response and attribution wi
       )
     ).status,
     409,
+  );
+});
+
+test("ticket labels retain history, respect versions and filter across pages", async () => {
+  const { call, create, service, maintainer, user } = await fixture();
+  const task = (await create("Tagged", { labels: [" release ", "QA"] })).body;
+  assert.deepEqual(task.labels, ["release", "QA"]);
+  const path = `/projects/ROOT/items/${task.id}`;
+  const patched = await call(
+    "PATCH",
+    path,
+    { title: "Renamed" },
+    maintainer,
+    1,
+  );
+  assert.deepEqual(patched.body.labels, task.labels);
+  for (const labels of [["QA", "qa"], ["two words"], [""], ["a".repeat(65)]])
+    assert.equal(
+      (await call("PATCH", path, { labels }, maintainer, 2)).status,
+      400,
+    );
+  assert.equal(
+    (await call("PATCH", path, { labels: [] }, user, 2)).status,
+    403,
+  );
+  assert.equal(
+    (await call("PATCH", path, { labels: [] }, maintainer, 1)).status,
+    412,
+  );
+  let cursor: string | undefined;
+  const found: string[] = [];
+  do {
+    const response = await service.handle({
+      method: "GET",
+      path: "/api/v1/projects/ROOT/items",
+      principal: user,
+      headers: {},
+      query: { label: "qa", limit: "1", cursor },
+    });
+    assert.equal(response.status, 200);
+    found.push(...response.body.items.map((item: { id: string }) => item.id));
+    cursor = response.body.nextCursor;
+  } while (cursor);
+  assert.deepEqual(found, [task.id]);
+  assert.deepEqual(
+    (await call("PATCH", path, { labels: [] }, maintainer, 2)).body.labels,
+    [],
+  );
+  assert.deepEqual(
+    (await call("GET", path + "/revisions/1")).body.labels,
+    task.labels,
   );
 });
