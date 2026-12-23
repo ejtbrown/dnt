@@ -4,7 +4,7 @@ import * as codebuild from "aws-cdk-lib/aws-codebuild";
 import * as logs from "aws-cdk-lib/aws-logs";
 import { Construct } from "constructs";
 import {
-  openAISecret,
+  avatarOpenAISecret,
   slackBotSecretPrefix,
   slackManagerSecret,
 } from "../src/bots/integrations.js";
@@ -121,7 +121,7 @@ export class ToolingStack extends Stack {
       new iam.PolicyStatement({
         actions: ["secretsmanager:GetSecretValue"],
         resources: [
-          arn("secretsmanager", config.region, `secret:${openAISecret}-??????`),
+          arn("secretsmanager", config.region, `secret:${avatarOpenAISecret}-??????`),
           arn(
             "secretsmanager",
             config.region,

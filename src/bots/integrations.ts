@@ -6,7 +6,7 @@ export const avatarKey = (id: string, revision?: string) =>
 export const avatarPreviewPrefix = "bot-avatars/previews/";
 export const avatarPreviewKey = (id: string, revision: string) =>
   `${avatarPreviewPrefix}${id}/${revision}.png.base64`;
-export const openAISecret = "dnt/openclaw/openai";
+export const avatarOpenAISecret = "dnt/avatars/openai";
 export const slackManagerSecret = "dnt/slack/manager";
 export const slackMessagingVersion = 1;
 export const slackUserId = z.string().regex(/^[UW][A-Z0-9]+$/);
