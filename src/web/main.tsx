@@ -166,7 +166,7 @@ function ProjectSessionLock({ sessionLock }: { sessionLock: string | null }) {
           "Unlocked"
         )}
       </div>
-      <span role="status">{feedback}</span>
+      <span aria-live="polite" aria-atomic="true">{feedback}</span>
     </section>
   );
 }
