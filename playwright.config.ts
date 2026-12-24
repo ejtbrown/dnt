@@ -16,6 +16,9 @@ export default defineConfig({
     command: "npm run dev",
     url: baseURL,
     reuseExistingServer: false,
-    env: { DNT_LOCAL_DIRECTORY: ".local/browser-test" },
+    env: {
+      DNT_LOCAL_DIRECTORY: ".local/browser-test",
+      DNT_SYNTHETIC_VAULT: "true",
+    },
   },
 });

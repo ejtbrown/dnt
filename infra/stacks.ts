@@ -146,6 +146,13 @@ export class AppStack extends Stack {
         AGENT_ROLES: JSON.stringify(config.agentRoles),
         BOT_ACCOUNT: config.account,
         BOT_ENROLLMENT_ENABLED: String(!!config.botTrustAnchorArn),
+        ...(config.vaultBridge
+          ? {
+              VAULT_BRIDGE_QUEUE_URL: config.vaultBridge.queueUrl,
+              VAULT_BRIDGE_RESPONSE_TABLE: config.vaultBridge.tableName,
+              VAULT_BRIDGE_PUBLIC_KEY_PEM: config.vaultBridge.publicKeyPem,
+            }
+          : {}),
       },
     });
     fn.addToRolePolicy(
@@ -162,6 +169,35 @@ export class AppStack extends Stack {
         ],
       }),
     );
+    // These are pre-provisioned, exact-name private resources. Preserve the
+    // existing ApiFunction service role; the worker pins its IAM principal ID.
+    if (config.vaultBridge) {
+      fn.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ["sqs:SendMessage"],
+          resources: [
+            "arn:aws:sqs:" +
+              config.region +
+              ":" +
+              config.account +
+              ":dnt-app-vault-requests",
+          ],
+        }),
+      );
+      fn.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ["dynamodb:GetItem"],
+          resources: [
+            "arn:aws:dynamodb:" +
+              config.region +
+              ":" +
+              config.account +
+              ":table/" +
+              config.vaultBridge.tableName,
+          ],
+        }),
+      );
+    }
     data.table.grantReadWriteData(fn);
     data.content.grantRead(fn);
     data.content.grantPut(fn);

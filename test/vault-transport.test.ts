@@ -1,0 +1,316 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { SendMessageCommand } from "@aws-sdk/client-sqs";
+import { GetItemCommand } from "@aws-sdk/client-dynamodb";
+import { configuredVaultBridge } from "../src/api/vault-transport.js";
+import {
+  VaultBridgeError,
+  type VaultActor,
+  type VaultRequest,
+} from "../src/api/vault-bridge.js";
+import {
+  authorizeRequest,
+  openRequest,
+  sealResponse,
+} from "../src/api/vault-broker/protocol.mjs";
+import {
+  fieldsSchema,
+  secretGrantInput,
+  useInput,
+} from "../src/shared/secrets.js";
+
+const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+  publicKeyEncoding: { type: "spki", format: "pem" },
+  privateKeyEncoding: { type: "pkcs8", format: "pem" },
+});
+const env = {
+  VAULT_BRIDGE_QUEUE_URL:
+    "https://sqs.us-east-2.amazonaws.com/000000000000/dnt-app-vault-requests",
+  VAULT_BRIDGE_RESPONSE_TABLE: "dnt-data-vault-responses",
+  VAULT_BRIDGE_PUBLIC_KEY_PEM: publicKey,
+};
+const marker = "synthetic-not-a-real-credential";
+const actor: VaultActor = {
+  principal: "cognito:synthetic-user",
+  project: "FIXTURE",
+  role: "Admin",
+  kind: "user",
+};
+const getRequest: VaultRequest = {
+  requestId: randomUUID(),
+  project: "FIXTURE",
+  actor,
+  secretId: randomUUID(),
+  operation: "get",
+};
+const putRequest: VaultRequest = {
+  ...getRequest,
+  operation: "put",
+  expectedVersion: 0,
+  fields: { key: marker },
+};
+const botActor: VaultActor = {
+  principal:
+    "iam:arn:aws:iam::000000000000:role/dnt/bots/dnt-bot-" + randomUUID(),
+  kind: "bot",
+  project: "FIXTURE",
+  role: "Maintainer",
+};
+const grant = secretGrantInput.parse({
+  read: true,
+  write: true,
+  use: true,
+  modelReadable: true,
+  allowedOperations: ["instagram.read_metrics"],
+});
+function fixture(
+  input: VaultRequest,
+  result: unknown,
+  options: {
+    sendFailure?: boolean;
+    readFailure?: boolean;
+    tamper?: boolean;
+  } = {},
+) {
+  let item: unknown;
+  let sends = 0,
+    reads = 0;
+  let queueCiphertext = "",
+    tableCiphertext = "";
+  const bridge = configuredVaultBridge(env, {
+    sqs: {
+      async send(
+        command: SendMessageCommand,
+        options?: { abortSignal?: AbortSignal },
+      ) {
+        sends++;
+        assert.ok(command instanceof SendMessageCommand);
+        assert.ok(options?.abortSignal);
+        assert.equal(command.input.QueueUrl, env.VAULT_BRIDGE_QUEUE_URL);
+        queueCiphertext = command.input.MessageBody!;
+        assert.ok(!queueCiphertext.includes(marker));
+        if (optionsArgument.sendFailure) throw new Error(marker);
+        const opened = openRequest(queueCiphertext, privateKey);
+        assert.deepEqual(opened.request, input);
+        assert.ok(opened.expiresAt - opened.issuedAt <= 8000);
+        tableCiphertext = sealResponse(
+          input.requestId,
+          opened.responseKey,
+          result,
+        );
+        opened.responseKey.fill(0);
+        assert.ok(!tableCiphertext.includes(marker));
+        if (optionsArgument.tamper)
+          tableCiphertext = tableCiphertext.replace(/"tag":"./, '"tag":"!');
+        item = {
+          requestId: { S: input.requestId },
+          state: { S: "complete" },
+          expiresAt: { N: String(Math.ceil(Date.now() / 1000) + 30) },
+          body: { S: tableCiphertext },
+        };
+        return {};
+      },
+    },
+    ddb: {
+      async send(
+        command: GetItemCommand,
+        options?: { abortSignal?: AbortSignal },
+      ) {
+        reads++;
+        assert.ok(command instanceof GetItemCommand);
+        assert.ok(options?.abortSignal);
+        assert.equal(command.input.TableName, env.VAULT_BRIDGE_RESPONSE_TABLE);
+        assert.equal(command.input.ConsistentRead, true);
+        assert.deepEqual(command.input.Key, {
+          requestId: { S: input.requestId },
+        });
+        if (optionsArgument.readFailure) throw new Error(marker);
+        return { Item: item };
+      },
+    },
+  });
+  const optionsArgument = options;
+  assert.ok(bridge);
+  return {
+    bridge,
+    counts: () => ({ sends, reads }),
+    ciphertext: () => ({ queueCiphertext, tableCiphertext }),
+  };
+}
+test("missing, malformed or private key environment fails closed without a network call", () => {
+  for (const value of [
+    {},
+    { ...env, VAULT_BRIDGE_QUEUE_URL: "" },
+    { ...env, VAULT_BRIDGE_PUBLIC_KEY_PEM: privateKey },
+    { ...env, VAULT_BRIDGE_RESPONSE_TABLE: "some-other-table" },
+    { ...env, VAULT_BRIDGE_QUEUE_URL: "https://example.invalid/not-a-queue" },
+  ]) {
+    assert.equal(configuredVaultBridge(value), undefined);
+  }
+});
+test("encrypt and decrypt a synthetic credential request and response without plaintext in wire storage", async () => {
+  const put = fixture(putRequest, {
+    ok: true,
+    value: { version: 1, deleted: false },
+  });
+  assert.deepEqual(await put.bridge.request(putRequest), {
+    version: 1,
+    deleted: false,
+  });
+  assert.deepEqual(put.counts(), { sends: 1, reads: 1 });
+  assert.ok(
+    Object.values(put.ciphertext()).every((v) => v && !v.includes(marker)),
+  );
+  const get = fixture(getRequest, {
+    ok: true,
+    value: { version: 1, fields: { key: marker } },
+  });
+  assert.deepEqual(await get.bridge.request(getRequest), {
+    version: 1,
+    fields: { key: marker },
+  });
+  assert.ok(
+    Object.values(get.ciphertext()).every((v) => v && !v.includes(marker)),
+  );
+});
+test("all typed broker errors map to sanitized DNT bridge errors", async () => {
+  for (const code of [
+    "conflict",
+    "not_found",
+    "denied",
+    "unavailable",
+    "invalid_request",
+    "timeout",
+    "indeterminate",
+    "operation_disabled",
+    "not_provisioned",
+  ]) {
+    const f = fixture(getRequest, { ok: false, code });
+    await assert.rejects(
+      f.bridge.request(getRequest),
+      (e: unknown) =>
+        e instanceof VaultBridgeError &&
+        e.code === code &&
+        e.message === "Vault request failed",
+    );
+    assert.deepEqual(f.counts(), { sends: 1, reads: 1 });
+  }
+});
+test("ambiguous send, read and tampered responses never retry and expose no wire/provider data", async () => {
+  for (const options of [
+    { sendFailure: true },
+    { readFailure: true },
+    { tamper: true },
+  ]) {
+    const f = fixture(
+      putRequest,
+      { ok: true, value: { version: 1, deleted: false } },
+      options,
+    );
+    await assert.rejects(
+      f.bridge.request(putRequest),
+      (e: unknown) =>
+        e instanceof VaultBridgeError &&
+        e.code === "indeterminate" &&
+        !e.message.includes(marker),
+    );
+    assert.equal(f.counts().sends, 1);
+    assert.equal(f.counts().reads, "sendFailure" in options ? 0 : 1);
+  }
+});
+test("DNT principal/grant shape survives encrypted transport, and denied grant never sends", async () => {
+  const req: VaultRequest = {
+    requestId: randomUUID(),
+    project: "FIXTURE",
+    actor: botActor,
+    grant,
+    secretId: randomUUID(),
+    operation: "use",
+    args: useInput.parse({
+      operation: "instagram.read_metrics",
+      parameters: { mediaId: "123" },
+    }),
+  };
+  const answer = { result: { metrics: { likes: 1, comments: 2, reach: 3 } } };
+  const active = fixture(req, { ok: true, value: answer });
+  assert.deepEqual(await active.bridge.request(req), answer);
+  const denied = {
+    ...req,
+    grant: { ...grant, use: false, allowedOperations: [] },
+  };
+  const inactive = fixture(denied, { ok: true, value: answer });
+  await assert.rejects(
+    inactive.bridge.request(denied),
+    (e: unknown) => e instanceof VaultBridgeError && e.code === "denied",
+  );
+  assert.deepEqual(inactive.counts(), { sends: 0, reads: 0 });
+});
+test("DNT value and operation limits match the stricter wire schema", () => {
+  const key = "value";
+  const utf8 = "é".repeat(4096);
+  const good = fieldsSchema.parse({ [key]: utf8 });
+  assert.doesNotThrow(() =>
+    authorizeRequest({
+      ...putRequest,
+      operation: "put",
+      fields: good,
+      expectedVersion: 0,
+    }),
+  );
+  assert.equal(fieldsSchema.safeParse({ [key]: utf8 + "é" }).success, false);
+  assert.equal(
+    fieldsSchema.safeParse({ a: "a".repeat(8192), b: "b".repeat(8192) })
+      .success,
+    false,
+  );
+  for (const args of [
+    {
+      operation: "instagram.read_metrics",
+      parameters: { mediaId: "1".repeat(32) },
+    },
+    {
+      operation: "instagram.publish",
+      parameters: {
+        imageUrl: "https://example.invalid/photo.jpg",
+        caption: "synthetic caption",
+      },
+    },
+    {
+      operation: "instagram.comment",
+      parameters: { commentId: "123", message: "synthetic" },
+    },
+  ]) {
+    const parsed = useInput.parse(args);
+    assert.doesNotThrow(() =>
+      authorizeRequest({
+        requestId: randomUUID(),
+        project: "FIXTURE",
+        actor: botActor,
+        grant: { ...grant, allowedOperations: [parsed.operation] },
+        secretId: randomUUID(),
+        operation: "use",
+        args: parsed,
+      }),
+    );
+  }
+  for (const args of [
+    {
+      operation: "instagram.read_metrics",
+      parameters: { mediaId: "1".repeat(33) },
+    },
+    {
+      operation: "instagram.publish",
+      parameters: {
+        imageUrl: "https://example.invalid/photo.jpg",
+        caption: "",
+      },
+    },
+    {
+      operation: "instagram.comment",
+      parameters: { commentId: "123", message: "\u0000" },
+    },
+  ])
+    assert.equal(useInput.safeParse(args).success, false);
+});

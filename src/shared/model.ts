@@ -185,6 +185,8 @@ export interface Project {
   updatedAt: string;
 }
 export interface Membership {
+  // Rotated when bot membership is set; removing/re-adding cannot revive old secret grants.
+  secretAccessEpoch?: string;
   // Present on active project listings.
   sessionLock?: string | null;
   // Added only by project listings when an administrator includes deleted projects.

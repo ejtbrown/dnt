@@ -1,3 +1,5 @@
+import { ProjectSecrets, SecretError } from "./secrets.js";
+import type { VaultBridge } from "./vault-bridge.js";
 import {
   botId,
   botInput,
@@ -129,6 +131,7 @@ export interface Response {
   status: number;
   body: any;
   headers?: Record<string, string>;
+  privateResponse?: true;
 }
 const projectKey = (slug: string) => `PROJECT#${slug}`;
 const memberKey = (principal: string, slug: string) => ({
@@ -168,11 +171,17 @@ export class Service {
     readonly botAccount = "000000000000",
     readonly botEnrollmentEnabled = true,
     readonly mail?: { domain: string; inboxes: BotInboxes },
+    readonly vault?: VaultBridge,
   ) {}
   async handle(req: Request): Promise<Response> {
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
         const response = await this.dispatch(req);
+        // Secret responses are already narrowly validated; do not recursively enrich raw field maps.
+        if (response.privateResponse) {
+          const { privateResponse, ...safe } = response;
+          return safe;
+        }
         return { ...response, body: await this.presentResponse(response.body) };
       } catch (error) {
         if (error instanceof Conflict && attempt < 4) {
@@ -181,7 +190,7 @@ export class Service {
           );
           continue;
         }
-        if (error instanceof HttpError)
+        if (error instanceof HttpError || error instanceof SecretError)
           return { status: error.status, body: { error: error.message } };
         if (error instanceof ZodError)
           return {
@@ -1630,6 +1639,14 @@ export class Service {
       throw new HttpError(405, "Method not allowed");
     }
     if (project.value.deletedAt) throw new HttpError(404, "Project not found");
+    if (child === "secrets")
+      return new ProjectSecrets(this.db, this.vault).handle(
+        req,
+        project,
+        membership,
+        activeBot,
+        path.slice(3),
+      );
     if (!child && method === "DELETE") {
       this.requireRole(membership, "Administrator");
       await this.requireDntAdmin(req.principal);
@@ -1826,6 +1843,7 @@ export class Service {
               ? { name: assignedBot.value.name }
               : await this.memberDetails(input.principal)),
             ...input,
+            ...(assignedBot ? { secretAccessEpoch: randomUUID() } : {}),
             project: slug,
             version: (old?.version ?? 0) + 1,
           };

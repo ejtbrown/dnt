@@ -34,7 +34,11 @@ test("a DNT administrator registers and edits a repository from the project Repo
   });
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto("/");
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeInViewport();
+  // Additional project navigation may put Sign out below the scrollable sidebar viewport.
+  // Confirm the session via the visible project action this scenario exercises.
+  await expect(
+    page.getByRole("button", { name: "Repos", exact: true }),
+  ).toBeEnabled();
   await page.getByRole("button", { name: "Repos", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Repositories", exact: true }),

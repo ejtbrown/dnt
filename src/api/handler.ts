@@ -14,6 +14,7 @@ import { authenticate } from "./auth.js";
 import { isPublicDocumentRequest } from "../shared/links.js";
 import { BotInboxes } from "../bots/mail.js";
 import { mailTextReader } from "../bots/mail-s3.js";
+import { configuredVaultBridge } from "./vault-transport.js";
 const names = new AccountNames(process.env.COGNITO_POOL_ID!);
 const db = new DynamoStore(process.env.TABLE_NAME!);
 const service = new Service(
@@ -32,6 +33,7 @@ const service = new Service(
         ),
       }
     : undefined,
+  configuredVaultBridge(),
 );
 export async function handler(event: any) {
   const headers = {
@@ -91,7 +93,9 @@ export async function handler(event: any) {
       origin: event.rawPath.startsWith("/agent/") ? "agent" : "web",
       userName:
         principal.startsWith("cognito:") &&
-        ["POST", "PUT", "PATCH", "DELETE"].includes(event.requestContext.http.method)
+        ["POST", "PUT", "PATCH", "DELETE"].includes(
+          event.requestContext.http.method,
+        )
           ? await names.resolve(
               principal,
               event.requestContext.authorizer?.jwt?.claims?.username,

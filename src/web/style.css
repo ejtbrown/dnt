@@ -3072,3 +3072,19 @@ dialog.work-item-dialog .dialog-title {
 }
 .readonly-ticket-references { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; padding: 12px 0; font-size: 13px; }
 .readonly-ticket-references p { margin: 0; }
+
+/* Project credential controls deliberately use local, ephemeral input state. */
+.project-secrets,.secret-editor,.secret-form { display:grid; gap:12px; min-width:0; }
+.secret-editor,.secret-form { border-top:1px solid var(--line); padding-top:16px; }
+.secret-form h3,.secret-editor h2,.secret-form p { margin:0; }
+.secret-form label { display:grid; gap:5px; }
+.secret-form label:has(input[type=checkbox]) { display:flex; align-items:center; gap:8px; }
+.secret-actions,.secret-field,.secret-catalog { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+.secret-field label { flex:1 1 160px; min-width:0; }
+.secret-form fieldset { display:grid; gap:8px; border:1px solid var(--line); border-radius:8px; }
+.secret-form ul,.secret-catalog { list-style:none; padding:0; margin:0; }
+.secret-form li { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:5px; overflow-wrap:anywhere; }
+.secret-catalog button[aria-current=true] { outline:2px solid currentColor; }
+.secret-reveal { max-width:100%; overflow-wrap:anywhere; }
+.secret-reveal dd { margin:0 0 8px; white-space:pre-wrap; }
+.secret-warning { padding:10px; border:1px solid #b58a00; border-radius:8px; }

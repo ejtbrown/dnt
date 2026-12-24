@@ -13,6 +13,7 @@ import {
 import { dirname, resolve } from "node:path";
 import { createServer as createViteServer } from "vite";
 import { Service } from "../src/api/service.js";
+import { SyntheticVault } from "../src/api/synthetic-vault.js";
 import {
   MemoryStore,
   type Write,
@@ -64,7 +65,16 @@ class LocalBlobs implements Blobs {
 const db = new LocalStore();
 const principal = "cognito:local-developer";
 const directory = new MemoryDirectory(false, [principal]);
-const service = new Service(db, new LocalBlobs(), directory);
+const service = new Service(
+  db,
+  new LocalBlobs(),
+  directory,
+  origin,
+  "000000000000",
+  true,
+  undefined,
+  process.env.DNT_SYNTHETIC_VAULT === "true" ? new SyntheticVault() : undefined,
+);
 const localBotRoles = {
   provision: async () => undefined,
   remove: async () => {},
@@ -125,6 +135,7 @@ const server = createServer(async (request, response) => {
       headers: request.headers as Record<string, string>,
       principal,
       userName: "Local Developer",
+      origin: "web",
       body,
     });
     if (result.status < 300 && request.method !== "GET") {
