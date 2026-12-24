@@ -14,11 +14,10 @@
   "agentRoles": [],
   "repositoryOwnerId": "9349498",
   "repositoryId": "1451000902",
-  "runnerActorIds": [
-    "9349498"
-  ],
+  "runnerActorIds": ["9349498"],
   "mcpCognitoClientId": "3bo4e4vf6quhsh82c88l4rjv9",
   "mcpClientMetadataUrls": [
-    "https://chatgpt.com/oauth/client.json"
+    "https://chatgpt.com/oauth/client.json",
+    "https://dnt.ejtbrown.com/dnt-cli-client.json"
   ]
 }

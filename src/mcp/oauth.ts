@@ -162,7 +162,16 @@ export class MetadataClients {
       fail("invalid_client");
     for (const redirect of data.redirect_uris) {
       const u = new URL(redirect);
-      if (u.protocol !== "https:" || u.username || u.password || u.hash)
+      // Only the explicitly enrolled native CLI may use its exact loopback
+      // callback. PKCE and the redirect equality check still apply to it.
+      const nativeCli = id === "https://dnt.ejtbrown.com/dnt-cli-client.json";
+      const cliCallback = "http://127.0.0.1:41239/callback";
+      if (
+        (nativeCli ? redirect !== cliCallback : u.protocol !== "https:") ||
+        u.username ||
+        u.password ||
+        u.hash
+      )
         fail("invalid_client");
     }
     const client = {
@@ -404,8 +413,7 @@ h1{font-size:2rem}code{overflow-wrap:anywhere}.brand{display:block;width:300px;m
         "referrer-policy": "strict-origin",
         // Browsers also enforce form-action on the POST's redirect. This
         // destination was exactly matched against the trusted client metadata.
-        "content-security-policy":
-          `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self' ${new URL(value.redirectUri).origin}; frame-ancestors 'none'; base-uri 'none'`,
+        "content-security-policy": `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self' ${new URL(value.redirectUri).origin}; frame-ancestors 'none'; base-uri 'none'`,
         "x-frame-options": "DENY",
       },
     });

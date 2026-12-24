@@ -1,0 +1,8 @@
+{
+  "client_id": "https://dnt.ejtbrown.com/dnt-cli-client.json",
+  "client_name": "DNT CLI",
+  "redirect_uris": ["http://127.0.0.1:41239/callback"],
+  "token_endpoint_auth_method": "none",
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"]
+}

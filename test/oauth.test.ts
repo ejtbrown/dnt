@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { MetadataClients } from "../src/mcp/oauth.js";
 import {
   fixture,
+  admin,
   origin,
   clientId,
   redirectUri,
@@ -71,6 +72,65 @@ test("CIMD accepts OpenAI's plural auth-method declaration and limits metadata f
       new MetadataClients([clientId], (async () =>
         Response.json(data)) as typeof fetch).resolve(clientId),
     );
+});
+
+test("native CLI enrollment is limited to its exact loopback callback", async () => {
+  const cli = "https://dnt.ejtbrown.com/dnt-cli-client.json";
+  const callback = "http://127.0.0.1:41239/callback";
+  const metadata = (id: string, redirects: string[]) =>
+    new MetadataClients([id], (async () =>
+      Response.json({
+        client_id: id,
+        redirect_uris: redirects,
+        token_endpoint_auth_method: "none",
+      })) as typeof fetch);
+  assert.deepEqual((await metadata(cli, [callback]).resolve(cli)).redirects, [
+    callback,
+  ]);
+  for (const wrong of [
+    "http://localhost:41239/callback",
+    "http://127.0.0.1:41240/callback",
+    "http://127.0.0.1:41239/callback?extra=1",
+    "http://192.0.2.1:41239/callback",
+    "https://other.example/callback",
+  ])
+    await assert.rejects(metadata(cli, [wrong]).resolve(cli));
+  await assert.rejects(metadata(clientId, [callback]).resolve(clientId));
+
+  const f = fixture({ id: cli, name: "DNT CLI", redirects: [callback] });
+  const start = await begin(f, "dnt:read dnt:write", cli, callback);
+  const page = await consentPage(f, start);
+  assert.match(page.html, /DNT CLI/);
+  const consent = await f.broker.handle(
+    formRequest(
+      "/oauth/consent",
+      { transaction: start.state, csrf: page.csrf, decision: "approve" },
+      { cookie: start.cookie, origin },
+    ),
+  );
+  assert.equal(consent.status, 302);
+  const returned = new URL(consent.headers.get("location")!);
+  assert.equal(returned.origin + returned.pathname, callback);
+  assert.equal(returned.searchParams.get("iss"), origin);
+  assert.equal(returned.searchParams.get("state"), start.query.state);
+  const form = {
+    client_id: cli,
+    resource: `${origin}/mcp`,
+    grant_type: "authorization_code",
+    code: returned.searchParams.get("code")!,
+    code_verifier: start.verifier,
+    redirect_uri: callback,
+  };
+  const rejected = await f.broker.handle(
+    formRequest("/oauth/token", { ...form, code_verifier: "x".repeat(43) }),
+  );
+  assert.equal(rejected.status, 400);
+  const token = await f.broker.handle(formRequest("/oauth/token", form));
+  assert.equal(token.status, 200);
+  assert.equal(
+    (await f.broker.authenticate((await token.json()).access_token))?.principal,
+    admin,
+  );
 });
 
 test("authorization requires exact redirects, resource and S256; redirect errors include issuer", async () => {
