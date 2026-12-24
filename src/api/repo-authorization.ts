@@ -18,6 +18,7 @@ import {
   installationResult,
   githubId,
   repoGrantSchema,
+  mergeBasesSchema,
   repoUseInput,
   repoUseResults,
   type RepoAuthView,
@@ -39,7 +40,11 @@ import { VaultBridgeError, type VaultActor } from "./vault-bridge.js";
 import { SecretError } from "./secrets.js";
 type Stored = Omit<RepoAuthView, "grants" | "synthetic"> & {
   vaultVersion?: number;
-  grants: (RepoGrant & { botId: string; epoch: string })[];
+  grants: (Omit<RepoGrant, "mergeBases"> & {
+    mergeBases?: string[];
+    botId: string;
+    epoch: string;
+  })[];
   manifest?: {
     stateHash: string;
     principal: string;
@@ -235,8 +240,10 @@ export class RepoAuthorization {
                   project.pk,
                 ));
               const { epoch: binding, ...grant } = g;
+              const bases = mergeBasesSchema.safeParse(g.mergeBases ?? []);
               return {
                 ...grant,
+                mergeBases: g.merge && bases.success ? bases.data : [],
                 active: !!(
                   target?.value.status === "ready" &&
                   m &&
@@ -695,6 +702,15 @@ export class RepoAuthorization {
               : "merge";
         if (!g[needed])
           throw new SecretError(403, "Repository operation not permitted");
+        const persistedBases = mergeBasesSchema.safeParse(g.mergeBases ?? []);
+        const mergeBases =
+          g.merge && persistedBases.success ? persistedBases.data : [];
+        if (needed === "merge" && mergeBases.length === 0)
+          throw new SecretError(
+            403,
+            "Merge requires explicitly permitted target branches",
+          );
+
         await this.db.commit(
           [audit("use." + args.operation)],
           [...checks, check(row)],
@@ -711,6 +727,7 @@ export class RepoAuthorization {
             read: g.read,
             publish: g.publish,
             merge: g.merge,
+            mergeBases,
           },
         });
         return safe(
@@ -723,6 +740,11 @@ export class RepoAuthorization {
       );
     } catch (e) {
       if (e instanceof SecretError) throw e;
+      if (e instanceof VaultBridgeError && e.code === "denied")
+        throw new SecretError(
+          403,
+          "Repository operation denied by broker or branch policy",
+        );
       if (e instanceof Conflict)
         throw new SecretError(
           409,

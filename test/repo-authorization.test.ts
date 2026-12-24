@@ -370,48 +370,112 @@ test("verified identity, project grant, typed actions, revocation and re-enrollm
     (await call("POST", path + "/use", use, undefined, principal)).status,
     403,
   );
+  // Legacy client omission is accepted, but merge remains denied and publish
+  // keeps its existing behavior. No production branch is implicitly allowed.
   const restored = await call(
     "PUT",
     grant,
-    { ...emptyRepoGrant(), publish: true, merge: true },
+    { read: false, publish: true, merge: true },
     saved.body.version + 1,
   );
   assert.equal(restored.status, 200);
+  assert.deepEqual(restored.body.grants[0].mergeBases, []);
+  const publish = (base: string) =>
+    call(
+      "POST",
+      path + "/use",
+      {
+        operation: "github.publish",
+        parameters: { head: "feature", base, title: "Synthetic", body: "" },
+      },
+      undefined,
+      principal,
+    );
+  const merge = () =>
+    call(
+      "POST",
+      path + "/use",
+      {
+        operation: "github.merge",
+        parameters: { number: 7, expectedHeadSha: "a".repeat(40) },
+      },
+      undefined,
+      principal,
+    );
+  assert.equal((await publish("main")).status, 200);
+  assert.equal((await merge()).status, 403);
+  for (const invalid of [
+    ["*"],
+    ["dev", "dev"],
+    ["release/*"],
+    ["refs/heads/../main"],
+    ["dev.lock"],
+    ["/main"],
+    ["release/"],
+    ["a".repeat(201)],
+    Array.from({ length: 21 }, (_, i) => "branch-" + i),
+  ]) {
+    assert.equal(
+      (
+        await call(
+          "PUT",
+          grant,
+          { ...emptyRepoGrant(), merge: true, mergeBases: invalid },
+          restored.body.version,
+        )
+      ).status,
+      400,
+    );
+  }
+  const allowed = await call(
+    "PUT",
+    grant,
+    {
+      ...emptyRepoGrant(),
+      read: true,
+      publish: true,
+      merge: true,
+      mergeBases: ["dev", "release/qa"],
+    },
+    restored.body.version,
+  );
+  assert.equal(allowed.status, 200);
+  assert.deepEqual(allowed.body.grants[0].mergeBases, ["dev", "release/qa"]);
+  // Exact target, case and boundaries matter. Broker independently enforces
+  // actual fetched PR base, which is not supplied by the model.
+  for (const base of ["main", "Dev", "dev/feature", "release/qa-next"]) {
+    assert.equal((await publish(base)).status, 200);
+    assert.equal((await merge()).status, 403);
+  }
+  assert.equal((await publish("dev")).status, 200);
+  assert.equal((await merge()).status, 200);
+  assert.equal((await publish("release/qa")).status, 200);
+  assert.equal((await merge()).status, 200);
+  // Even a persisted pre-upgrade record with merge flag true but missing
+  // allowlist must fail closed while read/publish remain available.
+  const persisted = [...db.rows.values()].find(
+    (row) => row.sk === "REPO_AUTH#" + repoId,
+  )!;
+  delete persisted.value.grants[0].mergeBases;
+  assert.equal((await merge()).status, 403);
+  assert.equal((await publish("main")).status, 200);
+  assert.equal(
+    (await call("POST", path + "/use", use, undefined, principal)).status,
+    200,
+  );
+  assert.deepEqual((await call("GET", path)).body.grants[0].mergeBases, []);
   assert.equal(
     (
       await call(
-        "POST",
-        path + "/use",
-        {
-          operation: "github.publish",
-          parameters: {
-            head: "feature",
-            base: "main",
-            title: "Synthetic",
-            body: "",
-          },
-        },
-        undefined,
-        principal,
+        "PUT",
+        grant,
+        { ...emptyRepoGrant(), merge: true, mergeBases: ["dev"] },
+        allowed.body.version,
       )
     ).status,
     200,
   );
-  assert.equal(
-    (
-      await call(
-        "POST",
-        path + "/use",
-        {
-          operation: "github.merge",
-          parameters: { number: 7, expectedHeadSha: "a".repeat(40) },
-        },
-        undefined,
-        principal,
-      )
-    ).status,
-    200,
-  );
+  assert.equal((await publish("dev")).status, 403);
   assert.equal(
     (await call("DELETE", `/bots/${bot.id}/projects/WORK`, undefined, 1))
       .status,

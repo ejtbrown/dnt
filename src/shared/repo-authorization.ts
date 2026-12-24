@@ -3,16 +3,43 @@ export const githubId = z
   .string()
   .regex(/^[1-9]\d{0,39}$/)
   .refine((x) => Number.isSafeInteger(Number(x)));
-export const repoGrantSchema = z.strictObject({
-  read: z.boolean(),
-  publish: z.boolean(),
-  merge: z.boolean(),
-});
+// Exactly the broker's conservative branch ref validator, case-sensitive and
+// literal. Deliberately no wildcard, implicit main, prefix, or fuzzy matching.
+export const mergeBaseSchema = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/)
+  .refine(
+    (ref) =>
+      !ref.includes("..") &&
+      !ref.includes("//") &&
+      !ref.endsWith("/") &&
+      !ref.endsWith(".") &&
+      !ref
+        .split("/")
+        .some(
+          (segment) => segment.startsWith(".") || segment.endsWith(".lock"),
+        ),
+  );
+export const mergeBasesSchema = z
+  .array(mergeBaseSchema)
+  .max(20)
+  .refine((refs) => new Set(refs).size === refs.length);
+export const repoGrantSchema = z
+  .strictObject({
+    read: z.boolean(),
+    publish: z.boolean(),
+    merge: z.boolean(),
+    mergeBases: mergeBasesSchema.default([]),
+  })
+  .refine((grant) => grant.merge || grant.mergeBases.length === 0);
 export type RepoGrant = z.infer<typeof repoGrantSchema>;
 export const emptyRepoGrant = (): RepoGrant => ({
   read: false,
   publish: false,
   merge: false,
+  mergeBases: [],
 });
 export const appResult = z.strictObject({
   appId: githubId,
