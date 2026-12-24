@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { test, expect } from "@playwright/test";
 test("synthetic GitHub App registration and callback verify exact repository and expose grants only after verification", async ({
   page,
@@ -27,6 +28,25 @@ test("synthetic GitHub App registration and callback verify exact repository and
   await page
     .getByRole("button", { name: "Register repository", exact: true })
     .click();
+  const botName = "Grant QA " + randomUUID().slice(0, 8);
+  const botResponse = await page.request.post("/api/v1/bots", {
+    headers: { "idempotency-key": randomUUID() },
+    data: {
+      name: botName,
+      soul: "Synthetic grant QA",
+      bosses: ["cognito:local-developer"],
+    },
+  });
+  expect(botResponse.ok()).toBeTruthy();
+  const bot = await botResponse.json();
+  const memberResponse = await page.request.post(
+    `/api/v1/bots/${bot.id}/projects/${slug}`,
+    {
+      headers: { "idempotency-key": randomUUID() },
+      data: { role: "Maintainer" },
+    },
+  );
+  expect(memberResponse.ok()).toBeTruthy();
   await page
     .getByRole("button", { name: `GitHub authorization ${repo}` })
     .click();
@@ -88,6 +108,36 @@ test("synthetic GitHub App registration and callback verify exact repository and
   await expect(
     page.getByRole("heading", { name: "Bot repository permissions" }),
   ).toBeVisible();
+  await page
+    .getByRole("combobox", { name: "Bot", exact: true })
+    .selectOption({ label: botName });
+  await page.getByRole("checkbox", { name: "Merge pull requests" }).check();
+  await expect(
+    page.getByRole("textbox", { name: /Allowed merge target branches/ }),
+  ).toHaveValue("");
+  await page.getByRole("button", { name: "Save repository grant" }).click();
+  await expect(
+    page.getByText("merge blocked (no target branches)", { exact: false }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Edit grant" }).click();
+  await page
+    .getByRole("textbox", { name: /Allowed merge target branches/ })
+    .fill("release/*");
+  await page.getByRole("button", { name: "Save repository grant" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "unique exact branch names",
+  );
+  await page
+    .getByRole("textbox", { name: /Allowed merge target branches/ })
+    .fill("dev\nrelease/qa");
+  await page.getByRole("button", { name: "Save repository grant" }).click();
+  await expect(
+    page.getByText("merge into dev, release/qa", { exact: false }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Edit grant" }).click();
+  await expect(
+    page.getByRole("textbox", { name: /Allowed merge target branches/ }),
+  ).toHaveValue("dev\nrelease/qa");
   const storage = await page.evaluate(() =>
     JSON.stringify([localStorage, sessionStorage]),
   );

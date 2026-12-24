@@ -1,3 +1,4 @@
+import { VaultBridgeError } from "./vault-bridge.js";
 import type {
   RepoAuthorizationBridge,
   RepoAuthRequest,
@@ -6,6 +7,7 @@ import type {
 export class SyntheticGitHub implements RepoAuthorizationBridge {
   readonly synthetic = true;
   private registered = new Map<string, number>();
+  private pullRequestBases = new Map<string, string>();
   async request(req: RepoAuthRequest): Promise<unknown> {
     const key = req.project + ":" + req.args.repoId;
     switch (req.operation) {
@@ -48,10 +50,22 @@ export class SyntheticGitHub implements RepoAuthorizationBridge {
         if (
           req.args.operation === "github.publish" &&
           req.repositoryGrant.publish
-        )
+        ) {
+          this.pullRequestBases.set(key, req.args.parameters.base);
           return { number: 7, headSha: "a".repeat(40) };
-        if (req.args.operation === "github.merge" && req.repositoryGrant.merge)
+        }
+        if (
+          req.args.operation === "github.merge" &&
+          req.repositoryGrant.merge
+        ) {
+          if (
+            !req.repositoryGrant.mergeBases?.includes(
+              this.pullRequestBases.get(key) ?? "",
+            )
+          )
+            throw new VaultBridgeError("denied");
           return { sha: "b".repeat(40), merged: true };
+        }
         throw new Error("Denied");
     }
   }

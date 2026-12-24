@@ -10,7 +10,7 @@ export type GithubUseArgs =
  | {repoId:string;repositoryId:string;operation:"github.read";parameters:{path:string;ref:string}}
  | {repoId:string;repositoryId:string;operation:"github.publish";parameters:{head:string;base:string;title:string;body:string}}
  | {repoId:string;repositoryId:string;operation:"github.merge";parameters:{number:number;expectedHeadSha:string}};
-export type RepositoryGrant = {repoId:string;repositoryId:string;read:boolean;publish:boolean;merge:boolean};
+export type RepositoryGrant = {repoId:string;repositoryId:string;read:boolean;publish:boolean;merge:boolean;mergeBases?:string[]};
 export type Request = {requestId:string;project:string;actor:Actor;grant?:Grant} & (
  | {operation:"provision"}
  | {operation:"metadata"|"get";secretId:string}

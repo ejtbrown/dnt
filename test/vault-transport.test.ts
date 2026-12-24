@@ -443,3 +443,74 @@ test("Instagram publish continuation uses the same exact ID across encrypted bro
     Object.values(first.ciphertext()).every((s) => !s.includes(marker)),
   );
 });
+
+test("merge grants require explicit exact target branch list before an encrypted request can be sent", async () => {
+  const repoId = randomUUID();
+  const candidate: RepoAuthRequest = {
+    requestId: randomUUID(),
+    project: "FIXTURE",
+    actor: botActor,
+    operation: "github.repository_use",
+    args: {
+      repoId,
+      repositoryId: "54321",
+      operation: "github.merge",
+      parameters: { number: 7, expectedHeadSha: "a".repeat(40) },
+    },
+    repositoryGrant: {
+      repoId,
+      repositoryId: "54321",
+      read: true,
+      publish: true,
+      merge: true,
+    },
+  };
+  for (const mergeBases of [undefined, [], ["release/*"], ["dev", "dev"]]) {
+    const req: RepoAuthRequest = {
+      ...candidate,
+      repositoryGrant: {
+        ...candidate.repositoryGrant,
+        ...(mergeBases === undefined ? {} : { mergeBases }),
+      },
+    };
+    const denied = fixture(req, {
+      ok: true,
+      value: { sha: "b".repeat(40), merged: true },
+    });
+    await assert.rejects(denied.bridge.request(req));
+    assert.deepEqual(denied.counts(), { sends: 0, reads: 0 });
+  }
+  const allowed: RepoAuthRequest = {
+    ...candidate,
+    repositoryGrant: {
+      ...candidate.repositoryGrant,
+      mergeBases: ["dev", "release/qa"],
+    },
+  };
+  const active = fixture(allowed, {
+    ok: true,
+    value: { sha: "b".repeat(40), merged: true },
+  });
+  assert.deepEqual(await active.bridge.request(allowed), {
+    sha: "b".repeat(40),
+    merged: true,
+  });
+  assert.deepEqual(active.counts(), { sends: 1, reads: 1 });
+  const read: RepoAuthRequest = {
+    ...candidate,
+    args: {
+      repoId,
+      repositoryId: "54321",
+      operation: "github.read",
+      parameters: { path: "README.md", ref: "main" },
+    },
+  };
+  const old = fixture(read, {
+    ok: true,
+    value: { sha: "b".repeat(40), contentBase64: "c3ludGhldGlj" },
+  });
+  assert.deepEqual(await old.bridge.request(read), {
+    sha: "b".repeat(40),
+    contentBase64: "c3ludGhldGlj",
+  });
+});

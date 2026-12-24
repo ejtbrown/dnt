@@ -25,7 +25,11 @@ export type RepoAuthRequest = Base &
     | {
         operation: "github.repository_use";
         args: RepoUse & { repoId: string; repositoryId: string };
-        repositoryGrant: RepoGrant & { repoId: string; repositoryId: string };
+        repositoryGrant: Omit<RepoGrant, "mergeBases"> & {
+          mergeBases?: string[];
+          repoId: string;
+          repositoryId: string;
+        };
       }
   );
 export interface RepoAuthorizationBridge {

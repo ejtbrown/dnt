@@ -3,6 +3,7 @@ import { api } from "./api.js";
 import type { ProjectRepo } from "../shared/repos.js";
 import {
   emptyRepoGrant,
+  repoGrantSchema,
   type RepoAuthView,
   type RepoGrant,
 } from "../shared/repo-authorization.js";
@@ -78,6 +79,7 @@ export function RepoAuthorizationPanel({
   const [installationId, setInstallationId] = useState("");
   const [botId, setBotId] = useState("");
   const [grant, setGrant] = useState<RepoGrant>(emptyRepoGrant);
+  const [mergeBasesText, setMergeBasesText] = useState("");
   const manifestChannel = useRef<BroadcastChannel | undefined>(undefined);
   const [pending, setPending] = useState<Start>();
   const [oauthPending, setOAuthPending] = useState(false);
@@ -250,12 +252,14 @@ export function RepoAuthorizationPanel({
   const selectBot = (id: string) => {
     setBotId(id);
     const existing = view?.grants.find((g) => g.botId === id && g.active);
+    setMergeBasesText((existing?.mergeBases ?? []).join("\n"));
     setGrant(
       existing
         ? {
             read: existing.read,
             publish: existing.publish,
             merge: existing.merge,
+            mergeBases: existing.mergeBases ?? [],
           }
         : emptyRepoGrant(),
     );
@@ -433,7 +437,10 @@ export function RepoAuthorizationPanel({
                       ? [
                           g.read && "read",
                           g.publish && "publish",
-                          g.merge && "merge",
+                          g.merge &&
+                            (g.mergeBases.length
+                              ? `merge into ${g.mergeBases.join(", ")}`
+                              : "merge blocked (no target branches)"),
                         ]
                           .filter(Boolean)
                           .join(", ")
@@ -451,12 +458,27 @@ export function RepoAuthorizationPanel({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
+                  const parsed = repoGrantSchema.safeParse({
+                    ...grant,
+                    mergeBases: grant.merge
+                      ? mergeBasesText
+                          .split(/\r?\n/)
+                          .map((v) => v.trim())
+                          .filter(Boolean)
+                      : [],
+                  });
+                  if (!parsed.success) {
+                    setError(
+                      "Enter at most 20 unique exact branch names (maximum 200 characters each; no wildcards or invalid Git refs).",
+                    );
+                    return;
+                  }
                   void run(async () => {
                     setView(
                       await api(
                         base + "/grants/" + botId,
                         "PUT",
-                        grant,
+                        parsed.data,
                         view.version,
                       ),
                     );
@@ -487,9 +509,17 @@ export function RepoAuthorizationPanel({
                     <input
                       type="checkbox"
                       checked={grant[key]}
-                      onChange={(e) =>
-                        setGrant((g) => ({ ...g, [key]: e.target.checked }))
-                      }
+                      onChange={(e) => {
+                        if (key === "merge" && !e.target.checked)
+                          setMergeBasesText("");
+                        setGrant((g) => ({
+                          ...g,
+                          [key]: e.target.checked,
+                          ...(key === "merge" && !e.target.checked
+                            ? { mergeBases: [] }
+                            : {}),
+                        }));
+                      }}
                     />
                     {key === "read"
                       ? "Read repository"
@@ -498,6 +528,24 @@ export function RepoAuthorizationPanel({
                         : "Merge pull requests"}
                   </label>
                 ))}
+                <label>
+                  Allowed merge target branches (one exact branch per line)
+                  <textarea
+                    disabled={!grant.merge || busy}
+                    value={mergeBasesText}
+                    onChange={(e) => setMergeBasesText(e.target.value)}
+                    rows={4}
+                    placeholder="Enter target branches explicitly"
+                    maxLength={4020}
+                  />
+                </label>
+                <p className="muted">
+                  Leave this list empty to block all merges, even when Merge is
+                  checked. Do not add production promotion branches unless the
+                  bot is explicitly authorized to promote them. GitHub branch
+                  protections and owner-controlled rulesets must still enforce
+                  your production policy.
+                </p>
                 <button className="primary" disabled={busy || !botId}>
                   Save repository grant
                 </button>

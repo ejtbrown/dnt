@@ -22,8 +22,9 @@ export function validateGithubRequest(req){
  } else {
   exact(a,["repoId","repositoryId","operation","parameters"]);secretId(a.repoId);ghId(a.repositoryId);
   if(Object.hasOwn(req,"expectedVersion")||!GH_USE.includes(a.operation))fail();
-  const g=req.repositoryGrant;exact(g,["repoId","repositoryId","read","publish","merge"]);
+  const g=req.repositoryGrant;exact(g,["repoId","repositoryId","read","publish","merge"],["mergeBases"]);
   secretId(g.repoId);ghId(g.repositoryId);for(const k of ["read","publish","merge"])bool(g[k]);
+  if(Object.hasOwn(g,"mergeBases")){if(!Array.isArray(g.mergeBases)||g.mergeBases.length>20||new Set(g.mergeBases).size!==g.mergeBases.length)fail();for(const base of g.mergeBases)ref(base);}
   if(g.repoId!==a.repoId||g.repositoryId!==a.repositoryId)fail("denied");
   const p=a.parameters;
   if(a.operation==="github.read"){exact(p,["path","ref"]);path(p.path);ref(p.ref);}
@@ -35,7 +36,7 @@ export function validateGithubRequest(req){
 export function authorizeGithubRequest(req){
  validateGithubRequest(req);
  if(req.operation!=="github.repository_use"){if(req.actor.kind!=="user"||req.actor.role!=="Admin")fail("denied");}
- else if(req.actor.kind!=="bot"||!req.repositoryGrant[req.args.operation.slice(7)])fail("denied");
+ else if(req.actor.kind!=="bot"||!req.repositoryGrant[req.args.operation.slice(7)]||req.args.operation==="github.merge"&&!req.repositoryGrant.mergeBases?.length)fail("denied");
  return req;
 }
 export function validateGithubResult(req,v){
