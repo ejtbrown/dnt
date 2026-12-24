@@ -82,6 +82,7 @@ export function RepoAuthorizationPanel({
   const [mergeBasesText, setMergeBasesText] = useState("");
   const manifestChannel = useRef<BroadcastChannel | undefined>(undefined);
   const [pending, setPending] = useState<Start>();
+  const [manifestSubmitted, setManifestSubmitted] = useState(false);
   const [oauthPending, setOAuthPending] = useState(false);
   const oauthChannel = useRef<BroadcastChannel | undefined>(undefined);
   async function load() {
@@ -90,6 +91,17 @@ export function RepoAuthorizationPanel({
   }
   useEffect(() => {
     void load().catch((e) => setError((e as Error).message));
+    const onFormPolicy = (event: SecurityPolicyViolationEvent) => {
+      if (
+        event.violatedDirective === "form-action" &&
+        event.blockedURI.startsWith("https://github.com")
+      ) {
+        setError(
+          "The browser blocked the GitHub form due to page security policy. Refresh DNT to load the latest update. If no App was created, cancel the old registration before starting again.",
+        );
+      }
+    };
+    document.addEventListener("securitypolicyviolation", onFormPolicy);
     const channel = new BroadcastChannel("dnt-github-install-" + repo.id);
     channel.onmessage = (e) => {
       if (
@@ -99,6 +111,7 @@ export function RepoAuthorizationPanel({
         setInstallationId(e.data.installationId);
     };
     return () => {
+      document.removeEventListener("securitypolicyviolation", onFormPolicy);
       channel.close();
       manifestChannel.current?.close();
       oauthChannel.current?.close();
@@ -123,6 +136,7 @@ export function RepoAuthorizationPanel({
   async function complete(start: Start, code: string) {
     manifestChannel.current?.close();
     setPending(undefined);
+    setManifestSubmitted(false);
     const next = await api<RepoAuthView>(
       base + "/complete",
       "POST",
@@ -132,62 +146,49 @@ export function RepoAuthorizationPanel({
     setView(next);
   }
   function begin() {
-    if (!view) return;
-    const popup = view.synthetic
-      ? undefined
-      : window.open("about:blank", `dnt-github-${crypto.randomUUID()}`);
-    if (!view.synthetic && !popup) {
-      setError("Allow the GitHub authorization tab to open and retry.");
-      return;
-    }
+    if (!view || view.version !== 0 || pending) return;
     void run(async () => {
-      try {
-        const start = await api<Start>(
-          base + "/begin",
-          "POST",
-          { accountType },
-          view.version,
+      const start = await api<Start>(
+        base + "/begin",
+        "POST",
+        { accountType },
+        view.version,
+      );
+      const action = new URL(start.url);
+      const expectedPath =
+        accountType === "personal"
+          ? "/settings/apps/new"
+          : `/organizations/${repo.repository.split("/")[0]}/settings/apps/new`;
+      if (
+        action.origin !== "https://github.com" ||
+        action.pathname !== expectedPath ||
+        action.username ||
+        action.password ||
+        action.search ||
+        action.hash ||
+        !/^[a-f0-9]{64}$/.test(start.state)
+      )
+        throw new Error(
+          "Invalid GitHub authorization destination. Cancel the pending registration and try again.",
         );
-        setPending(start);
-        setView({ ...view, version: start.version });
-        const channel = new BroadcastChannel(
-          "dnt-github-manifest-" + start.state,
-        );
-        manifestChannel.current?.close();
-        manifestChannel.current = channel;
-        channel.onmessage = (e) => {
-          if (
-            e.data?.state === start.state &&
-            typeof e.data.code === "string"
-          ) {
-            void run(() => complete(start, e.data.code));
-          }
-        };
-        if (view.synthetic) return;
-        const action = new URL(start.url);
-        if (action.origin !== "https://github.com")
-          throw new Error("Invalid GitHub authorization destination");
-        const form = document.createElement("form");
-        form.action = action.href;
-        form.method = "POST";
-        form.target = popup!.name;
-        for (const [name, value] of [
-          ["manifest", JSON.stringify(start.manifest)],
-          ["state", start.state],
-        ]) {
-          const field = document.createElement("input");
-          field.type = "hidden";
-          field.name = name;
-          field.value = value;
-          form.append(field);
+      // GitHub documents CSRF state in the form action query, not the body.
+      action.searchParams.set("state", start.state);
+      setPending({ ...start, url: action.href });
+      setManifestSubmitted(false);
+      setView({ ...view, version: start.version });
+      const channel = new BroadcastChannel(
+        "dnt-github-manifest-" + start.state,
+      );
+      manifestChannel.current?.close();
+      manifestChannel.current = channel;
+      channel.onmessage = (e) => {
+        if (e.data?.state === start.state && typeof e.data.code === "string") {
+          // One use: close immediately before code exchange. The API also
+          // consumes server-bound state transactionally.
+          manifestChannel.current?.close();
+          void run(() => complete(start, e.data.code));
         }
-        document.body.append(form);
-        form.submit();
-        form.remove();
-      } catch (e) {
-        popup?.close();
-        throw e;
-      }
+      };
     });
   }
   function authorizeUser() {
@@ -319,7 +320,7 @@ export function RepoAuthorizationPanel({
               <button
                 type="button"
                 className="primary"
-                disabled={busy || !!pending}
+                disabled={busy || view.version > 0 || !!pending}
                 onClick={begin}
               >
                 Register GitHub App
@@ -327,6 +328,64 @@ export function RepoAuthorizationPanel({
               {pending && (
                 <p role="status">
                   Complete app creation in GitHub. Keep this tab open.
+                </p>
+              )}
+              {!view.synthetic && pending && (
+                <>
+                  <form
+                    method="POST"
+                    action={pending.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onSubmit={() =>
+                      window.setTimeout(() => setManifestSubmitted(true), 0)
+                    }
+                  >
+                    <input
+                      type="hidden"
+                      name="manifest"
+                      value={JSON.stringify(pending.manifest)}
+                    />
+                    <button
+                      type="submit"
+                      className="primary"
+                      disabled={busy || manifestSubmitted}
+                    >
+                      Continue to GitHub
+                    </button>
+                  </form>
+                  {manifestSubmitted && (
+                    <>
+                      <p role="status">
+                        GitHub should open in a separate tab. If your browser
+                        blocked the tab, allow popups. Do not register the App a
+                        second time after it has been created.
+                      </p>
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              "Only reopen if GitHub never received the registration or the previous tab was blocked. If you already created an App, return from GitHub instead of starting again. Confirm no App was created.",
+                            )
+                          )
+                            setManifestSubmitted(false);
+                        }}
+                      >
+                        Retry opening GitHub
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+              {view.version > 0 && !pending && (
+                <p role="alert">
+                  A previous registration is pending. If no GitHub App was
+                  created (for example, the old tab stayed blank), cancel the
+                  registration and start again. If you created an App but lost
+                  the callback, reconcile it before restarting.
                 </p>
               )}
               {view.synthetic && pending && (
@@ -345,10 +404,17 @@ export function RepoAuthorizationPanel({
                 <button
                   className="secondary"
                   disabled={busy}
-                  onClick={() =>
+                  onClick={() => {
+                    if (
+                      !window.confirm(
+                        "Cancel this unconsumed registration only if no GitHub App was created. If one was created, reconcile it in GitHub before restarting. Cancel now?",
+                      )
+                    )
+                      return;
                     void run(async () => {
                       manifestChannel.current?.close();
                       setPending(undefined);
+                      setManifestSubmitted(false);
                       setView(
                         await api(
                           base + "/cancel",
@@ -357,8 +423,8 @@ export function RepoAuthorizationPanel({
                           view.version,
                         ),
                       );
-                    })
-                  }
+                    });
+                  }}
                 >
                   Cancel registration
                 </button>

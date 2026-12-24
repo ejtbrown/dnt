@@ -451,7 +451,10 @@ test("CloudFront preserves consent-specific referrer and form redirect policies"
       ResponseHeadersPolicyConfig: Match.objectLike({
         SecurityHeadersConfig: Match.objectLike({
           ReferrerPolicy: { ReferrerPolicy: "no-referrer", Override: false },
-          ContentSecurityPolicy: Match.objectLike({ Override: false }),
+          ContentSecurityPolicy: {
+            Override: false,
+            ContentSecurityPolicy: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ${new URL(config.authDomain).origin}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https://github.com`,
+          },
           ContentTypeOptions: { Override: true },
         }),
       }),

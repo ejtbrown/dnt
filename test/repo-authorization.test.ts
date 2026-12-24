@@ -580,3 +580,60 @@ test("malicious/unverified provider data fails closed and broker error cannot le
     "recovery_required",
   );
 });
+
+test("unconsumed registration must be cancelled before restart; original state cannot convert an app", async () => {
+  const { call, path } = await setup();
+  const pending = await call(
+    "POST",
+    path + "/begin",
+    { accountType: "personal" },
+    0,
+  );
+  assert.equal(pending.status, 200);
+  assert.equal(
+    (
+      await call(
+        "POST",
+        path + "/begin",
+        { accountType: "personal" },
+        pending.body.version,
+      )
+    ).status,
+    409,
+  );
+  assert.equal(
+    (await call("DELETE", path + "/cancel", undefined, pending.body.version))
+      .status,
+    200,
+  );
+  const restarted = await call(
+    "POST",
+    path + "/begin",
+    { accountType: "organization" },
+    0,
+  );
+  assert.equal(restarted.status, 200);
+  assert.notEqual(restarted.body.state, pending.body.state);
+  assert.equal(
+    (
+      await call(
+        "POST",
+        path + "/complete",
+        { state: pending.body.state, code: "synthetic-code" },
+        restarted.body.version,
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await call(
+        "POST",
+        path + "/complete",
+        { state: restarted.body.state, code: "synthetic-code" },
+        restarted.body.version,
+      )
+    ).status,
+    200,
+  );
+});
