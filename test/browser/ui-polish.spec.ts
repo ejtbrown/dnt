@@ -38,7 +38,7 @@ async function setup(page: Page, readOnly = false, restrictedProject = false) {
   await call("POST", `/projects/ONE/items/${task.id}/comments`, {
     content: "Existing comment",
   });
-  await page.route("**/api/v1/**", async (route) => {
+  await page.context().route("**/api/v1/**", async (route) => {
     const req = route.request(),
       url = new URL(req.url());
     const r = await f.service.handle({
@@ -217,7 +217,13 @@ test("Planning search reveals matching tasks and keeps their parent groups", asy
   });
   const taskRow = hierarchy.getByRole("button", { name: new RegExp(task.id) });
   await expect(taskRow).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "Project sections" }),
+  ).toBeHidden();
+  await initiativeToggle.focus();
+  await expect(initiativeToggle).toBeFocused();
   await initiativeToggle.press("Enter");
+  await expect(initiativeToggle).toHaveAttribute("aria-expanded", "false");
   await expect(taskRow).toBeHidden();
 
   const search = page.getByLabel("Find work items");
@@ -362,4 +368,133 @@ test("session lock UUID can be copied and only locked projects have padlocks", a
     options.getByRole("img", { name: "Session locked" }),
   ).toHaveCount(0);
   await expect(status.getByRole("button")).toHaveCount(0);
+});
+
+test("Board nests tasks by initiative and epic, with independent new-tab and clipboard actions", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const { task, epic, initiative, call } = await setup(page);
+  const second = await call("POST", "/projects/ONE/items", {
+    kind: "Task",
+    parentId: epic.id,
+    title: "Second task",
+    state: "Implement",
+  });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/");
+  const concept = page.getByRole("region", { name: "Concept", exact: true });
+  const implement = page.getByRole("region", {
+    name: "Implement",
+    exact: true,
+  });
+  const group = concept.getByRole("region", {
+    name: `Initiative ${initiative.id}`,
+  });
+  const nested = group.getByRole("region", { name: `Epic ${epic.id}` });
+  const card = nested.locator(".task-card");
+  await expect(card).toHaveCount(1);
+  await expect(
+    implement
+      .getByRole("region", { name: `Epic ${epic.id}` })
+      .getByRole("link", { name: second.title, exact: true }),
+  ).toBeVisible();
+  const title = card.getByRole("link", { name: task.title, exact: true });
+  await expect(title).toHaveAttribute("target", "_blank");
+  await expect(title).toHaveAttribute("href", `/t/${task.id}`);
+  await card.getByRole("button", { name: "Copy ticket link" }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(`${baseURL}/t/${task.id}`);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const popupPromise = page.waitForEvent("popup");
+  await title.click();
+  const popup = await popupPromise;
+  await expect(popup).toHaveURL(new RegExp(`/t/${task.id}$`));
+  await expect(popup.getByRole("dialog", { name: task.title })).toBeVisible();
+  await popup.close();
+  await expect(page).toHaveURL(`${baseURL}/`);
+  await nested
+    .getByRole("button", { name: `Collapse epic ${epic.id}` })
+    .click();
+  await expect(card).toBeHidden();
+  await page.getByLabel("Find work items").fill(task.title);
+  await expect(card).toBeVisible();
+  await page.getByLabel("Find work items").clear();
+  await expect(card).toBeHidden();
+  await nested.getByRole("button", { name: `Expand epic ${epic.id}` }).click();
+  await card.dragTo(implement.getByRole("heading", { name: "Implement" }));
+  await expect(
+    implement
+      .getByRole("region", { name: `Epic ${epic.id}` })
+      .getByRole("link", { name: task.title, exact: true }),
+  ).toBeVisible();
+  await expect(concept.locator(".task-card")).toHaveCount(0);
+  await page.getByRole("button", { name: "Planning", exact: true }).click();
+  const planning = page.getByRole("region", { name: "Planning hierarchy" });
+  for (const item of [initiative, epic, task]) {
+    const link = planning.getByRole("link", { name: item.title, exact: true });
+    await expect(link).toHaveAttribute("target", "_blank");
+    await link
+      .locator("..")
+      .getByRole("button", { name: "Copy ticket link" })
+      .click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe(`${baseURL}/t/${item.id}`);
+  }
+});
+
+test("Read-only ticket links copy and open cross-project references without changing the current ticket", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const { epic, call } = await setup(page, true);
+  const otherInitiative = await call("POST", "/projects/TWO/items", {
+    kind: "Initiative",
+    title: "Other initiative",
+  });
+  const otherEpic = await call("POST", "/projects/TWO/items", {
+    kind: "Epic",
+    title: "Other epic",
+    parentId: otherInitiative.id,
+  });
+  const otherTask = await call("POST", "/projects/TWO/items", {
+    kind: "Task",
+    title: "Other task",
+    parentId: otherEpic.id,
+  });
+  const linked = await call("POST", "/projects/ONE/items", {
+    kind: "Task",
+    title: "Related source",
+    parentId: epic.id,
+    relatedTasks: [otherTask.id],
+  });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto(`/t/${linked.id}`);
+  const dialog = page.getByRole("dialog", { name: linked.title });
+  const references = dialog.getByRole("region", { name: "Ticket references" });
+  const link = references.getByRole("link", {
+    name: otherTask.id,
+    exact: true,
+  });
+  await expect(link).toHaveAttribute("target", "_blank");
+  await link
+    .locator("..")
+    .getByRole("button", { name: "Copy ticket link" })
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(`${baseURL}/t/${otherTask.id}`);
+  const next = page.waitForEvent("popup");
+  await link.click();
+  const popup = await next;
+  await expect(
+    popup.getByRole("dialog", { name: otherTask.title }),
+  ).toBeVisible();
+  await popup.close();
+  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL(`/t/${linked.id}`);
 });

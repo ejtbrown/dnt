@@ -348,3 +348,23 @@ dialog.dependency-dialog[open] {
     padding: 9px 7px;
   }
 }
+.dependency-node-title {
+  display: block;
+  width: 100%;
+}
+.dependency-node-title .ticket-link {
+  display: flex;
+  align-items: start;
+}
+.dependency-node-title .ticket-link > a {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.dependency-list-title {
+  grid-template-columns: minmax(0, 1fr);
+}
+.dependency-list-title .ticket-copy svg {
+  color: inherit;
+}

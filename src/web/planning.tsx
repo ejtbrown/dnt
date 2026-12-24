@@ -3,6 +3,7 @@ import { ArrowUpRight, ChevronRight, Layers, Plus, Search } from "lucide-react";
 import type { State, WorkItem } from "../shared/model.js";
 import { LabelChips } from "./item-labels.js";
 import { EmptyState } from "./empty-state.js";
+import { TicketLink } from "./ticket-link.js";
 
 type OpenItem = (item: WorkItem) => void;
 
@@ -52,6 +53,7 @@ function PlanningGroup({
         <button
           type="button"
           className="planning-toggle"
+          aria-label={`${item.kind} ${item.id}: ${item.title}`}
           aria-expanded={open}
           aria-controls={contentId}
           onClick={() => {
@@ -60,15 +62,16 @@ function PlanningGroup({
           }}
         >
           <ChevronRight size={17} aria-hidden="true" />
-          <span className="planning-identity">
-            <span className="planning-meta">
-              {item.kind} <span aria-hidden="true">·</span>{" "}
-              <code>{item.id}</code>
-            </span>
-            <strong>{item.title}</strong>
-            <LabelChips labels={item.labels} />
-          </span>
         </button>
+        <span className="planning-identity">
+          <span className="planning-meta">
+            {item.kind} <span aria-hidden="true">·</span> <code>{item.id}</code>
+          </span>
+          <strong>
+            <TicketLink id={item.id}>{item.title}</TicketLink>
+          </strong>
+          <LabelChips labels={item.labels} />
+        </span>
         <div className="planning-group-meta">
           <span className="planning-child-count">
             {childCount} {childLabel}
@@ -170,20 +173,25 @@ export function PlanningHierarchy({
             >
               {tasks.length ? (
                 tasks.map((task) => (
-                  <button
-                    type="button"
-                    className="hierarchy-task"
-                    key={task.id}
-                    onClick={() => openItem(task)}
-                  >
+                  <div className="hierarchy-task" key={task.id}>
                     <span className="planning-identity">
                       <code className="planning-meta">{task.id}</code>
-                      <strong>{task.title}</strong>
+                      <strong>
+                        <TicketLink id={task.id}>{task.title}</TicketLink>
+                      </strong>
                       <LabelChips labels={task.labels} />
                     </span>
                     <PlanningState state={task.state ?? "Concept"} />
-                    <ArrowUpRight size={15} aria-hidden="true" />
-                  </button>
+                    <button
+                      type="button"
+                      className="icon ticket-open"
+                      aria-label={`Open ${task.id}: ${task.title}`}
+                      title="Open in this tab"
+                      onClick={() => openItem(task)}
+                    >
+                      <ArrowUpRight size={15} aria-hidden="true" />
+                    </button>
+                  </div>
                 ))
               ) : (
                 <p className="planning-empty">No tasks in this epic.</p>

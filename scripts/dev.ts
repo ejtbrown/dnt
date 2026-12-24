@@ -20,6 +20,10 @@ import {
   type Blobs,
 } from "../src/api/store.js";
 
+const port = Number(process.env.DNT_LOCAL_PORT ?? "5173");
+if (!Number.isInteger(port) || port < 1024 || port > 65534)
+  throw new Error("Invalid DNT_LOCAL_PORT");
+const origin = `http://127.0.0.1:${port}`;
 const stateDirectory = process.env.DNT_LOCAL_DIRECTORY ?? ".local";
 const dataPath = resolve(stateDirectory, "data.json");
 mkdirSync(stateDirectory, { recursive: true });
@@ -67,20 +71,21 @@ const localBotRoles = {
 };
 // Local identity exists only in this loopback development server, never in Lambda.
 const vite = await createViteServer({
-  server: { middlewareMode: true },
+  server: {
+    middlewareMode: true,
+    ...(process.env.DNT_LOCAL_PORT ? { hmr: { port: port + 1 } } : {}),
+  },
   appType: "spa",
 });
 const server = createServer(async (request, response) => {
-  const url = new URL(request.url!, "http://127.0.0.1:5173");
+  const url = new URL(request.url!, origin);
   // Prevent another website from using the local developer's credentials.
   if (
-    !["127.0.0.1:5173", "localhost:5173"].includes(
+    ![`127.0.0.1:${port}`, `localhost:${port}`].includes(
       request.headers.host ?? "",
     ) ||
     (request.headers.origin &&
-      !["http://127.0.0.1:5173", "http://localhost:5173"].includes(
-        request.headers.origin,
-      ))
+      ![origin, `http://localhost:${port}`].includes(request.headers.origin))
   ) {
     response.writeHead(403);
     response.end("Forbidden origin");
@@ -143,6 +148,6 @@ const server = createServer(async (request, response) => {
     response.end();
   }
 });
-server.listen(5173, "127.0.0.1", () =>
-  console.log("dnt local development: http://127.0.0.1:5173"),
+server.listen(port, "127.0.0.1", () =>
+  console.log(`dnt local development: ${origin}`),
 );
