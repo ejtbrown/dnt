@@ -1,3 +1,4 @@
+import { githubManifestSchema } from "../shared/github-manifest.js";
 import React, { useState, useEffect, useRef } from "react";
 import { api } from "./api.js";
 import type { ProjectRepo } from "../shared/repos.js";
@@ -154,6 +155,15 @@ export function RepoAuthorizationPanel({
         { accountType },
         view.version,
       );
+      const manifest = githubManifestSchema.safeParse(start.manifest);
+      if (
+        !manifest.success ||
+        new URL(manifest.data.url).origin !== location.origin ||
+        new URL(manifest.data.setup_url).searchParams.get("repoId") !== repo.id
+      )
+        throw new Error(
+          "Invalid GitHub manifest from DNT. Cancel registration before trying again.",
+        );
       const action = new URL(start.url);
       const expectedPath =
         accountType === "personal"
@@ -173,7 +183,7 @@ export function RepoAuthorizationPanel({
         );
       // GitHub documents CSRF state in the form action query, not the body.
       action.searchParams.set("state", start.state);
-      setPending({ ...start, url: action.href });
+      setPending({ ...start, manifest: manifest.data, url: action.href });
       setManifestSubmitted(false);
       setView({ ...view, version: start.version });
       const channel = new BroadcastChannel(

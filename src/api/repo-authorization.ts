@@ -1,3 +1,4 @@
+import {buildGitHubManifest} from "../shared/github-manifest.js";
 import { randomUUID, randomBytes, createHash } from "node:crypto";
 import { z } from "zod";
 import {
@@ -294,6 +295,7 @@ export class RepoAuthorization {
           z.strictObject({ accountType: z.enum(["personal", "organization"]) }),
           req.body,
         );
+        const manifest=buildGitHubManifest(slug,id,this.origin,this.bridge!.synthetic===true);
         const owner = repo.value.repository.split("/")[0];
         const state = randomBytes(32).toString("hex");
         const saved = await save(
@@ -324,30 +326,6 @@ export class RepoAuthorization {
             },
           ],
         );
-        const callback = new URL("/", this.origin);
-        callback.searchParams.set("dnt_github", "manifest");
-        const setup = new URL("/", this.origin);
-        setup.searchParams.set("dnt_github", "install");
-        setup.searchParams.set("repoId", id);
-        const oauthCallback = new URL("/", this.origin);
-        oauthCallback.searchParams.set("dnt_github", "oauth");
-        const manifest = {
-          name: `DNT-${slug}-${id.slice(0, 8)}`,
-          url: this.origin,
-          redirect_url: callback.href,
-          setup_url: setup.href,
-          callback_urls: [oauthCallback.href],
-          hook_attributes: { active: false },
-          public: false,
-          request_oauth_on_install: false,
-          setup_on_update: true,
-          default_permissions: {
-            contents: "write",
-            pull_requests: "write",
-            metadata: "read",
-          },
-          default_events: [],
-        };
         const url =
           accountType === "personal"
             ? "https://github.com/settings/apps/new"
