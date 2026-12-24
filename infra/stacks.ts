@@ -1,3 +1,4 @@
+import {webContentSecurityPolicy} from "../src/shared/web-security.js";
 import {
   Aspects,
   CfnOutput,
@@ -587,7 +588,7 @@ export class AppStack extends Stack {
             override: true,
           },
           contentSecurityPolicy: {
-            contentSecurityPolicy: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ${new URL(config.authDomain).origin}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'`,
+            contentSecurityPolicy: webContentSecurityPolicy(config.authDomain),
             // Consent permits its validated OAuth callback as a form redirect.
             override: false,
           },

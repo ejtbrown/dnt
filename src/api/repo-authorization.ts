@@ -287,10 +287,9 @@ export class RepoAuthorization {
         adminOnly();
         current();
         if (old.status !== "unconfigured")
-          throw new SecretError(
-            409,
-            "An App is already registered or needs operator recovery",
-          );
+          throw new SecretError(409,"An App is already registered or needs operator recovery");
+        if(old.manifest)throw new SecretError(409,"Cancel the previous unconsumed registration before starting another");
+
         const { accountType } = parse(
           z.strictObject({ accountType: z.enum(["personal", "organization"]) }),
           req.body,
