@@ -17,6 +17,7 @@ import { mailTextReader } from "../bots/mail-s3.js";
 import { configuredVaultBridge } from "./vault-transport.js";
 const names = new AccountNames(process.env.COGNITO_POOL_ID!);
 const db = new DynamoStore(process.env.TABLE_NAME!);
+const vaultBridge = configuredVaultBridge();
 const service = new Service(
   db,
   new S3Blobs(process.env.CONTENT_BUCKET!),
@@ -33,7 +34,8 @@ const service = new Service(
         ),
       }
     : undefined,
-  configuredVaultBridge(),
+  vaultBridge,
+  process.env.GITHUB_REPO_AUTH_ENABLED === "true" ? vaultBridge : undefined,
 );
 export async function handler(event: any) {
   const headers = {
@@ -91,6 +93,7 @@ export async function handler(event: any) {
       query: event.queryStringParameters ?? {},
       principal,
       origin: event.rawPath.startsWith("/agent/") ? "agent" : "web",
+      sessionId: principal.startsWith("cognito:") ? (event.requestContext.authorizer?.jwt?.claims?.origin_jti ?? event.requestContext.authorizer?.jwt?.claims?.jti) : undefined,
       userName:
         principal.startsWith("cognito:") &&
         ["POST", "PUT", "PATCH", "DELETE"].includes(

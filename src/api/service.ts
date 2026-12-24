@@ -1,3 +1,5 @@
+import {RepoAuthorization,repoAuthorizationKey} from "./repo-authorization.js";
+import type {RepoAuthorizationBridge} from "./repo-auth-bridge.js";
 import { ProjectSecrets, SecretError } from "./secrets.js";
 import type { VaultBridge } from "./vault-bridge.js";
 import {
@@ -123,6 +125,8 @@ export interface Request {
   userName?: string;
   agentName?: string;
   origin?: "web" | "mcp" | "agent";
+  // Signed Cognito session identifier from trusted API adapter; never caller-provided.
+  sessionId?: string;
   headers: Record<string, string | undefined>;
   query?: Record<string, string | undefined>;
   body?: unknown;
@@ -172,6 +176,7 @@ export class Service {
     readonly botEnrollmentEnabled = true,
     readonly mail?: { domain: string; inboxes: BotInboxes },
     readonly vault?: VaultBridge,
+    readonly repoAuthorizationBridge?: RepoAuthorizationBridge,
   ) {}
   async handle(req: Request): Promise<Response> {
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -1273,7 +1278,12 @@ export class Service {
             "Repository not found",
           )
         : undefined;
-      if (previous) this.expected(req, previous);
+      if (previous) {
+        this.expected(req, previous);
+        if (await this.db.get(project.pk,repoAuthorizationKey(previous.value.id))) {
+          throw new HttpError(409,"Repository authorization exists. Registry identity cannot be edited or removed until operator decommissioning.");
+        }
+      }
       const projectSlug = project.value.slug;
       const before = previous?.value;
       const repoId = id ?? randomUUID();
@@ -1714,6 +1724,7 @@ export class Service {
         ],
       }));
     }
+    if(child === "repos" && id && path[4] === "authorization") return new RepoAuthorization(this.db,this.repoAuthorizationBridge,this.origin).handle(req,project,membership,activeBot,id,path.slice(5));
     if (child === "repos" && path.length <= 4)
       return this.projectRepos(req, project, membership, id);
     if (child === "slack-channels" && path.length === 3) {

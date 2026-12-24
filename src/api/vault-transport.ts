@@ -1,3 +1,4 @@
+import type {RepoAuthorizationBridge,RepoAuthRequest} from "./repo-auth-bridge.js";
 import { createPublicKey } from "node:crypto";
 import { SQSClient, SendMessageCommand } from "@aws-sdk/client-sqs";
 import { DynamoDBClient, GetItemCommand } from "@aws-sdk/client-dynamodb";
@@ -20,7 +21,7 @@ type Clients = { sqs: Client; ddb: Client };
 export function configuredVaultBridge(
   env: NodeJS.ProcessEnv = process.env,
   clients?: Clients,
-): VaultBridge | undefined {
+): (VaultBridge & RepoAuthorizationBridge) | undefined {
   const queueUrl = env.VAULT_BRIDGE_QUEUE_URL;
   const tableName = env.VAULT_BRIDGE_RESPONSE_TABLE;
   const publicKeyPem = env.VAULT_BRIDGE_PUBLIC_KEY_PEM;
@@ -53,7 +54,7 @@ export function configuredVaultBridge(
       pollMs: 250,
     });
     return {
-      async request(input: VaultRequest) {
+      async request(input: VaultRequest | RepoAuthRequest) {
         try {
           return await transport.request(input);
         } catch (error) {

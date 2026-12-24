@@ -33,6 +33,7 @@ export const configSchema = z
       .strictObject({
         queueUrl: z.url().startsWith("https://"),
         tableName: z.literal("dnt-data-vault-responses"),
+        githubRepositoryAuthorization: z.boolean().optional(),
         publicKeyPem: z.string().refine((pem) => {
           if (
             !/^-----BEGIN PUBLIC KEY-----\n[A-Za-z0-9+/=\n]+-----END PUBLIC KEY-----\n?$/.test(

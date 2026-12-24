@@ -1,3 +1,4 @@
+import { RepoAuthorizationPanel } from "./repo-authorization.js";
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, GitBranch, GitFork, Plus } from "lucide-react";
 import type { ProjectRepo } from "../shared/repos.js";
@@ -7,12 +8,15 @@ import { EmptyState } from "./empty-state.js";
 export function ProjectRepos({
   project,
   canManage,
+  canAuthorize = false,
 }: {
   project: string;
   canManage: boolean;
+  canAuthorize?: boolean;
 }) {
   const path = `/projects/${project}/repos`;
   const [repos, setRepos] = useState<ProjectRepo[]>();
+  const [authorizedRepo, setAuthorizedRepo] = useState<string>();
   const [editing, setEditing] = useState<ProjectRepo | "new">();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -153,6 +157,21 @@ export function ProjectRepos({
                     </span>
                   </div>
                 </div>
+                {canAuthorize && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy || !!editing}
+                    onClick={() =>
+                      setAuthorizedRepo(
+                        authorizedRepo === repo.id ? undefined : repo.id,
+                      )
+                    }
+                    aria-label={`GitHub authorization ${repo.repository}`}
+                  >
+                    GitHub authorization
+                  </button>
+                )}
                 {canManage && (
                   <div className="repository-actions">
                     <button
@@ -175,6 +194,13 @@ export function ProjectRepos({
                       Remove
                     </button>
                   </div>
+                )}
+                {canAuthorize && authorizedRepo === repo.id && (
+                  <RepoAuthorizationPanel
+                    project={project}
+                    repo={repo}
+                    onChanged={() => setRefresh((v) => v + 1)}
+                  />
                 )}
               </li>
             ))}

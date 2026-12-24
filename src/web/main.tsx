@@ -1,3 +1,4 @@
+import {relayGitHubCallback} from "./repo-authorization.js";
 import { ProjectSecrets } from "./secrets.js";
 import { ProjectRepos } from "./repos.js";
 import { BotsPage, ProjectSlackChannels } from "./bots.js";
@@ -1715,6 +1716,7 @@ function App({
                   key={slug}
                   project={slug}
                   canManage={role === "Administrator" && !!me?.isDntAdmin}
+                  canAuthorize={role === "Administrator"&&!!me?.principal.startsWith("cognito:")}
                 />
               ) : (
                 <>
@@ -2711,7 +2713,7 @@ function DocTree({
   );
 }
 const root = createRoot(document.getElementById("root")!);
-initialize()
+if(!relayGitHubCallback()) initialize()
   .then((boot) => root.render(<App boot={boot} />))
   .catch((error) =>
     root.render(<App boot={{ authenticated: false, error: error.message }} />),

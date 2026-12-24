@@ -1,3 +1,4 @@
+import {SyntheticGitHub} from "../src/api/synthetic-github.js";
 import { botRegistry } from "../src/bots/model.js";
 import { synchronizeBot } from "../src/bots/sync.js";
 import { MemoryDirectory } from "../src/groups/memory.js";
@@ -74,6 +75,7 @@ const service = new Service(
   true,
   undefined,
   process.env.DNT_SYNTHETIC_VAULT === "true" ? new SyntheticVault() : undefined,
+  process.env.DNT_SYNTHETIC_GITHUB === "true" ? new SyntheticGitHub() : undefined,
 );
 const localBotRoles = {
   provision: async () => undefined,
@@ -136,6 +138,7 @@ const server = createServer(async (request, response) => {
       principal,
       userName: "Local Developer",
       origin: "web",
+      sessionId: "synthetic-dev-session",
       body,
     });
     if (result.status < 300 && request.method !== "GET") {
