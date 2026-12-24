@@ -1,0 +1,573 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import {
+  botKey,
+  botRegistry,
+  managedBotPrincipal,
+  type Bot,
+} from "../bots/model.js";
+import type { Membership, Project } from "../shared/model.js";
+import {
+  secretIdSchema,
+  secretCatalogInput,
+  secretCatalogPatch,
+  secretFieldsInput,
+  secretGrantInput,
+  useInput,
+  useResultSchemas,
+  vaultMetadataSchema,
+  vaultReadSchema,
+  type SecretGrant,
+  type SecretCatalog,
+  type SecretBot,
+} from "../shared/secrets.js";
+import {
+  Conflict,
+  type Check,
+  type Row,
+  type Store,
+  type Write,
+} from "./store.js";
+import type { Request, Response } from "./service.js";
+import {
+  VaultBridgeError,
+  type VaultActor,
+  type VaultBridge,
+  type VaultRequest,
+  type VaultOperation,
+} from "./vault-bridge.js";
+
+/** Deliberately isolated from Service.mutate: it hashes POST bodies, persists
+ * idempotency responses and records before/after snapshots. None of those
+ * mechanisms may receive secret material. */
+export class SecretError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+type StoredGrant = SecretGrant & { botId: string; membershipEpoch: string };
+type Catalog = Omit<SecretCatalog, "grants"> & { grants: StoredGrant[] };
+const catalogKey = (id: string) => `SECRET#${id}`;
+const epoch = (membership: Membership) =>
+  membership.secretAccessEpoch ?? "legacy";
+const parsed = <T>(schema: z.ZodType<T>, input: unknown): T => {
+  const p = schema.safeParse(input);
+  if (!p.success) throw new SecretError(400, "Invalid secret request");
+  return p.data;
+};
+const wire = <T>(schema: z.ZodType<T>, input: unknown): T => {
+  const p = schema.safeParse(input);
+  if (!p.success) throw new SecretError(502, "Invalid Vault response");
+  return p.data;
+};
+const safe = (body: unknown, status = 200, version?: number): Response => ({
+  status,
+  body,
+  privateResponse: true,
+  headers: {
+    "cache-control": "no-store",
+    ...(version === undefined ? {} : { etag: `"${version}"` }),
+  },
+});
+const expected = (req: Request, min = 0) => {
+  const match = /^"(0|[1-9]\d{0,15})"$/.exec(req.headers["if-match"] ?? "");
+  if (!match)
+    throw new SecretError(428, "If-Match is required; load the latest version");
+  const v = Number(match[1]);
+  if (!Number.isSafeInteger(v) || v < min)
+    throw new SecretError(400, "Invalid version");
+  return v;
+};
+const check = (row: Row<any>): Check => ({
+  pk: row.pk,
+  sk: row.sk,
+  version: row.version,
+});
+
+export class ProjectSecrets {
+  constructor(
+    readonly db: Store,
+    readonly bridge: VaultBridge | undefined,
+  ) {}
+
+  async handle(
+    req: Request,
+    project: Row<Project>,
+    membership: Row<Membership>,
+    bot: Row<Bot> | undefined,
+    parts: string[],
+  ): Promise<Response> {
+    // Only the normal Cognito browser session can manage credentials. MCP,
+    // CLI, scheduler and unmanaged IAM identities never acquire human rights.
+    const humanAdmin =
+      req.path.startsWith("/api/v1/") &&
+      req.origin === "web" &&
+      req.principal.startsWith("cognito:") &&
+      membership.value.role === "Administrator" &&
+      !bot;
+    const enrolledBot =
+      !!bot &&
+      req.path.startsWith("/agent/v1/") &&
+      req.origin === "agent" &&
+      bot.value.status === "ready" &&
+      req.principal === `iam:${bot.value.roleArn}`;
+    if (!humanAdmin && !enrolledBot)
+      throw new SecretError(403, "Secret permission required");
+    // A production install with no authenticated bridge must not pretend to be online.
+    if (!this.bridge)
+      throw new SecretError(503, "Project Vault integration is not configured");
+    if (project.value.deletedAt)
+      throw new SecretError(404, "Project not found");
+
+    try {
+      return await this.route(
+        req,
+        project,
+        membership,
+        enrolledBot ? bot : undefined,
+        humanAdmin,
+        parts,
+      );
+    } catch (error) {
+      // Do not let the generic service transaction retry an external Vault write.
+      if (error instanceof Conflict)
+        throw new SecretError(
+          409,
+          "Authorization or record changed. Reload before retrying.",
+        );
+      if (error instanceof SecretError) throw error;
+      // Never return/log provider error text. It may contain credential material.
+      if (error instanceof VaultBridgeError) {
+        if (error.code === "conflict")
+          throw new SecretError(
+            409,
+            "Vault version changed. Inspect metadata before retrying.",
+          );
+        if (error.code === "not_found")
+          throw new SecretError(404, "Secret unavailable");
+        if (error.code === "denied")
+          throw new SecretError(403, "Secret permission required");
+        throw new SecretError(
+          503,
+          "Vault is unavailable. Check metadata before repeating a write.",
+        );
+      }
+      throw new SecretError(
+        503,
+        "Vault operation unavailable. Check metadata before repeating a write.",
+      );
+    }
+  }
+
+  private async route(
+    req: Request,
+    project: Row<Project>,
+    membership: Row<Membership>,
+    bot: Row<Bot> | undefined,
+    humanAdmin: boolean,
+    parts: string[],
+  ) {
+    const slug = project.value.slug;
+    const [id, action, botId, extra] = parts;
+    if (extra) throw new SecretError(404, "Secret route not found");
+    const actor: VaultActor = {
+      principal: req.principal,
+      kind: bot ? "bot" : "user",
+      project: slug,
+      role:
+        membership.value.role === "Administrator"
+          ? "Admin"
+          : membership.value.role,
+    };
+    const checks = [
+      check(project),
+      check(membership),
+      ...(bot ? [check(bot)] : []),
+    ];
+    const requireAdmin = () => {
+      if (!humanAdmin)
+        throw new SecretError(403, "Project human administrator required");
+    };
+    const audit = (
+      operation: string,
+      secretId?: string,
+      targetBot?: string,
+    ): Write => {
+      const at = new Date().toISOString();
+      return {
+        row: {
+          pk: project.pk,
+          sk: `SECRET_AUDIT#${at}#${randomUUID()}`,
+          version: 1,
+          value: {
+            at,
+            operation,
+            principal: req.principal,
+            ...(secretId ? { secretId } : {}),
+            ...(targetBot ? { botId: targetBot } : {}),
+          },
+        },
+        expected: null,
+      };
+    };
+    const request = async (
+      operation: VaultOperation,
+      otherChecks: Check[] = [],
+      grant?: SecretGrant,
+    ) => {
+      // Authorization is linearized here. An already-authorized operation may
+      // finish during revocation, but subsequent requests observe the new grant.
+      await this.db.commit(
+        [
+          audit(
+            `authorize.${operation.operation}`,
+            "secretId" in operation ? String(operation.secretId) : undefined,
+          ),
+        ],
+        [...checks, ...otherChecks],
+      );
+      const payload = {
+        ...operation,
+        project: slug,
+        actor,
+        requestId: randomUUID(),
+        ...(grant ? { grant } : {}),
+      } as VaultRequest;
+      return await this.bridge!.request(payload);
+    };
+
+    if (!id && req.method === "GET") {
+      requireAdmin();
+      const limit = Number(req.query?.limit ?? "50");
+      const cursor = req.query?.cursor;
+      if (
+        !Number.isInteger(limit) ||
+        limit < 1 ||
+        limit > 100 ||
+        (cursor && !/^SECRET#[0-9a-f-]{36}$/.test(cursor))
+      )
+        throw new SecretError(400, "Invalid pagination");
+      const result = await this.db.query<Catalog>(
+        project.pk,
+        "SECRET#",
+        limit,
+        cursor,
+      );
+      return safe({
+        items: await Promise.all(
+          result.rows.map((row) => this.present(row.value)),
+        ),
+        nextCursor: result.next,
+        synthetic: this.bridge!.synthetic === true,
+      });
+    }
+    if (id === "bots" && !action && req.method === "GET") {
+      requireAdmin();
+      const result: SecretBot[] = [];
+      let after: string | undefined;
+      do {
+        const page = await this.db.query<Membership>(
+          project.pk,
+          "MEMBER#",
+          100,
+          after,
+        );
+        for (const row of page.rows) {
+          const id = managedBotPrincipal(row.value.principal);
+          if (!id) continue;
+          const bot = await this.db.get<Bot>(botRegistry, botKey(id));
+          if (
+            bot?.value.status === "ready" &&
+            row.value.principal === `iam:${bot.value.roleArn}`
+          )
+            result.push({ id, name: bot.value.name });
+        }
+        after = page.next;
+      } while (after);
+      return safe({ items: result });
+    }
+    if (id === "provision" && !action && req.method === "POST") {
+      requireAdmin();
+      const result = await request({ operation: "provision" });
+      return safe(wire(z.strictObject({ ok: z.literal(true) }), result));
+    }
+    if (!id && req.method === "POST") {
+      requireAdmin();
+      const input = parsed(secretCatalogInput, req.body);
+      const sk = catalogKey(input.id);
+      const existing = await this.db.get<Catalog>(project.pk, sk);
+      if (existing) {
+        if (
+          existing.value.name !== input.name ||
+          existing.value.description !== input.description
+        )
+          throw new SecretError(409, "Secret identifier already exists");
+        return safe(await this.present(existing.value), 200, existing.version);
+      }
+      // No write of the credential yet. A separate CAS operation can be
+      // safely retried after a metadata-only creation or mount failure.
+      wire(
+        z.strictObject({ ok: z.literal(true) }),
+        await request({ operation: "provision" }),
+      );
+      const at = new Date().toISOString();
+      const value: Catalog = {
+        ...input,
+        project: slug,
+        version: 1,
+        createdAt: at,
+        updatedAt: at,
+        grants: [],
+      };
+      await this.db.commit(
+        [
+          {
+            row: { pk: project.pk, sk, version: value.version, value },
+            expected: null,
+          },
+          audit("catalog.created", value.id),
+        ],
+        checks,
+      );
+      return safe(await this.present(value), 201, value.version);
+    }
+    if (!id) throw new SecretError(405, "Unsupported secret operation");
+    parsed(secretIdSchema, id);
+    const secret = await this.db.get<Catalog>(project.pk, catalogKey(id));
+    if (!secret || secret.value.project !== slug)
+      throw new SecretError(404, "Secret not found");
+    const grant = bot
+      ? secret.value.grants.find(
+          (g) =>
+            g.botId === bot.value.id &&
+            g.membershipEpoch === epoch(membership.value),
+        )
+      : undefined;
+    const permission =
+      grant &&
+      ((grant.read && grant.modelReadable) ||
+        grant.write ||
+        (grant.use && grant.allowedOperations.length));
+    if (bot && !permission)
+      throw new SecretError(403, "Secret permission required");
+    const trustedGrant = grant
+      ? {
+          read: grant.read,
+          write: grant.write,
+          use: grant.use,
+          modelReadable: grant.modelReadable,
+          allowedOperations: grant.allowedOperations,
+        }
+      : undefined;
+    const secretChecks = [check(secret)];
+
+    if (!action && !botId && req.method === "GET") {
+      // Bot metadata must not disclose policy grants or other bot identities.
+      const vault = wire(
+        vaultMetadataSchema,
+        await request(
+          { operation: "metadata", secretId: id },
+          secretChecks,
+          trustedGrant,
+        ),
+      );
+      return safe(
+        {
+          ...(humanAdmin
+            ? await this.present(secret.value)
+            : {
+                id,
+                project: slug,
+                name: secret.value.name,
+                description: secret.value.description,
+                version: secret.version,
+              }),
+          vault,
+        },
+        200,
+        secret.version,
+      );
+    }
+    if (!action && !botId && req.method === "PATCH") {
+      requireAdmin();
+      const version = expected(req, 1);
+      if (version !== secret.version)
+        throw new SecretError(412, "Catalog version changed");
+      const input = parsed(secretCatalogPatch, req.body);
+      const value = {
+        ...secret.value,
+        ...input,
+        version: version + 1,
+        updatedAt: new Date().toISOString(),
+      };
+      await this.db.commit(
+        [
+          {
+            row: { ...secret, version: value.version, value },
+            expected: version,
+          },
+          audit("catalog.updated", id),
+        ],
+        checks,
+      );
+      return safe(await this.present(value), 200, value.version);
+    }
+    if (action === "grants" && botId && req.method === "PUT") {
+      requireAdmin();
+      parsed(secretIdSchema, botId);
+      const version = expected(req, 1);
+      if (version !== secret.version)
+        throw new SecretError(412, "Catalog version changed");
+      const permissions = parsed(secretGrantInput, req.body);
+      const target = await this.db.get<Bot>(botRegistry, botKey(botId));
+      const member =
+        target &&
+        (await this.db.get<Membership>(
+          `PRINCIPAL#iam:${target.value.roleArn}`,
+          project.pk,
+        ));
+      const active =
+        target?.value.status === "ready" &&
+        member &&
+        member.value.project === slug &&
+        member.value.principal === `iam:${target.value.roleArn}` &&
+        managedBotPrincipal(member.value.principal) === botId;
+      const remove =
+        !permissions.read && !permissions.write && !permissions.use;
+      if (!remove && !active)
+        throw new SecretError(
+          403,
+          "Choose an enrolled bot belonging to this project",
+        );
+      const grants = secret.value.grants.filter((g) => g.botId !== botId);
+      if (!remove)
+        grants.push({
+          ...permissions,
+          botId,
+          membershipEpoch: epoch(member!.value),
+        });
+      if (grants.length > 64)
+        throw new SecretError(400, "Too many grants for this secret");
+      const value = {
+        ...secret.value,
+        grants,
+        version: version + 1,
+        updatedAt: new Date().toISOString(),
+      };
+      await this.db.commit(
+        [
+          {
+            row: { ...secret, version: value.version, value },
+            expected: version,
+          },
+          audit(remove ? "grant.revoked" : "grant.updated", id, botId),
+        ],
+        [...checks, ...(!remove ? [check(target!), check(member!)] : [])],
+      );
+      return safe(await this.present(value), 200, value.version);
+    }
+    if (action === "value" && !botId && req.method === "PUT") {
+      if (!humanAdmin && !grant?.write)
+        throw new SecretError(403, "Secret write permission required");
+      const input = parsed(secretFieldsInput, req.body);
+      const metadata = wire(
+        vaultMetadataSchema,
+        await request(
+          {
+            operation: "put",
+            secretId: id,
+            fields: input.fields,
+            expectedVersion: expected(req),
+          },
+          secretChecks,
+          trustedGrant,
+        ),
+      );
+      return safe(metadata, 200, metadata.version);
+    }
+    if (action === "value" && botId === "reveal" && req.method === "POST") {
+      if (!humanAdmin && !(grant?.read && grant.modelReadable))
+        throw new SecretError(403, "Direct secret read permission required");
+      return safe(
+        wire(
+          vaultReadSchema,
+          await request(
+            { operation: "get", secretId: id },
+            secretChecks,
+            trustedGrant,
+          ),
+        ),
+      );
+    }
+    if (action === "value" && !botId && req.method === "DELETE") {
+      requireAdmin();
+      const metadata = wire(
+        vaultMetadataSchema,
+        await request(
+          {
+            operation: "soft_delete",
+            secretId: id,
+            expectedVersion: expected(req, 1),
+          },
+          secretChecks,
+        ),
+      );
+      return safe(metadata, 200, metadata.version);
+    }
+    if (action === "use" && !botId && req.method === "POST") {
+      if (!bot || !grant?.use)
+        throw new SecretError(
+          403,
+          "Tool-only secret use requires an enrolled bot grant",
+        );
+      const args = parsed(useInput, req.body);
+      if (!grant.allowedOperations.includes(args.operation))
+        throw new SecretError(
+          403,
+          "Operation is not permitted by this secret grant",
+        );
+      // Reject any extra upstream fields, strings or payloads; only typed
+      // operation output may become model-visible. Broker also enforces and
+      // strips credentials. Never forward an arbitrary provider response.
+      const raw = await request(
+        { operation: "use", secretId: id, args },
+        secretChecks,
+        trustedGrant,
+      );
+      const resultSchema = z.strictObject({
+        result: useResultSchemas[args.operation],
+      });
+      return safe(wire(resultSchema, raw));
+    }
+    throw new SecretError(405, "Unsupported secret operation");
+  }
+
+  private async present(value: Catalog): Promise<SecretCatalog> {
+    const grants = await Promise.all(
+      value.grants.map(async (g) => {
+        const bot = await this.db.get<Bot>(botRegistry, botKey(g.botId));
+        const member =
+          bot &&
+          (await this.db.get<Membership>(
+            `PRINCIPAL#iam:${bot.value.roleArn}`,
+            `PROJECT#${value.project}`,
+          ));
+        const { membershipEpoch, ...grant } = g;
+        return {
+          ...grant,
+          active: !!(
+            bot?.value.status === "ready" &&
+            member &&
+            member.value.project === value.project &&
+            member.value.principal === `iam:${bot.value.roleArn}` &&
+            epoch(member.value) === membershipEpoch
+          ),
+        };
+      }),
+    );
+    return { ...value, grants };
+  }
+}

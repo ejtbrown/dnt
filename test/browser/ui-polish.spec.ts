@@ -220,8 +220,13 @@ test("Planning search reveals matching tasks and keeps their parent groups", asy
   await expect(
     page.getByRole("navigation", { name: "Project sections" }),
   ).toBeHidden();
-  await initiativeToggle.focus();
-  await expect(initiativeToggle).toBeFocused();
+  // Changing the tab reloads project items and can briefly replace the
+  // initial planning nodes. Acquire focus on the current node, not the
+  // transient pre-refresh node; the following keyboard behavior remains exact.
+  await expect(async () => {
+    await initiativeToggle.focus();
+    await expect(initiativeToggle).toBeFocused({ timeout: 250 });
+  }).toPass({ timeout: 5_000 });
   await initiativeToggle.press("Enter");
   await expect(initiativeToggle).toHaveAttribute("aria-expanded", "false");
   await expect(taskRow).toBeHidden();

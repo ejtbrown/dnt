@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { createPublicKey } from "node:crypto";
 import { z } from "zod";
 export const configSchema = z
   .object({
@@ -28,6 +29,29 @@ export const configSchema = z
         /^arn:aws:rolesanywhere:[a-z0-9-]+:\d{12}:trust-anchor\/[a-f0-9-]{36}$/,
       )
       .optional(),
+    vaultBridge: z
+      .strictObject({
+        queueUrl: z.url().startsWith("https://"),
+        tableName: z.literal("dnt-data-vault-responses"),
+        publicKeyPem: z.string().refine((pem) => {
+          if (
+            !/^-----BEGIN PUBLIC KEY-----\n[A-Za-z0-9+/=\n]+-----END PUBLIC KEY-----\n?$/.test(
+              pem,
+            )
+          )
+            return false;
+          try {
+            const key = createPublicKey(pem);
+            const bits = key.asymmetricKeyDetails?.modulusLength ?? 0;
+            return (
+              key.asymmetricKeyType === "rsa" && bits >= 2048 && bits <= 4096
+            );
+          } catch {
+            return false;
+          }
+        }, "Use an RSA public key PEM only"),
+      })
+      .optional(),
     agentRoles: z.array(
       z.string().regex(/^arn:aws:iam::\d{12}:role\/[\w+=,.@/-]+$/),
     ),
@@ -41,6 +65,21 @@ export const configSchema = z
     {
       path: ["botTrustAnchorArn"],
       message: "Use a trust anchor in the DNT account and region",
+    },
+  )
+  .refine(
+    (config) =>
+      !config.vaultBridge ||
+      config.vaultBridge.queueUrl ===
+        "https://sqs." +
+          config.region +
+          ".amazonaws.com/" +
+          config.account +
+          "/dnt-app-vault-requests",
+    {
+      path: ["vaultBridge", "queueUrl"],
+      message:
+        "Use the project's exact same-account regional Vault bridge queue",
     },
   );
 export type Config = z.infer<typeof configSchema>;

@@ -1,0 +1,86 @@
+import {
+  VaultBridgeError,
+  type VaultBridge,
+  type VaultRequest,
+} from "./vault-bridge.js";
+import type { SecretVaultMetadata } from "../shared/secrets.js";
+
+/** Isolated test/development adapter only. Never persisted, never enabled
+ * implicitly in production. Reset on process restart. Use synthetic values ONLY. */
+export class SyntheticVault implements VaultBridge {
+  readonly synthetic = true;
+  private projects = new Set<string>();
+  private records = new Map<
+    string,
+    { metadata: SecretVaultMetadata; fields: Record<string, string> }
+  >();
+  async request(input: VaultRequest): Promise<unknown> {
+    const { actor, operation, project, grant } = input;
+    const user =
+      actor.kind === "user" &&
+      actor.role === "Admin" &&
+      actor.principal.startsWith("cognito:");
+    const bot = actor.kind === "bot" && actor.principal.startsWith("iam:");
+    if (actor.project !== project || (!user && !bot))
+      throw new VaultBridgeError("denied");
+    if (operation === "provision") {
+      if (!user) throw new VaultBridgeError("denied");
+      this.projects.add(project);
+      return { ok: true };
+    }
+    if (!this.projects.has(project))
+      throw new VaultBridgeError("not_provisioned");
+    const key = JSON.stringify([project, input.secretId]);
+    const record = this.records.get(key);
+    const metadata = record?.metadata ?? { version: 0, deleted: false };
+    switch (operation) {
+      case "metadata":
+        if (
+          !user &&
+          !(grant?.write || grant?.use || (grant?.read && grant.modelReadable))
+        )
+          throw new VaultBridgeError("denied");
+        return structuredClone(metadata);
+      case "put":
+        if (!user && !grant?.write) throw new VaultBridgeError("denied");
+        if (metadata.version !== input.expectedVersion)
+          throw new VaultBridgeError("conflict");
+        const next = { version: metadata.version + 1, deleted: false };
+        this.records.set(key, {
+          metadata: next,
+          fields: structuredClone(input.fields),
+        });
+        return structuredClone(next);
+      case "soft_delete":
+        if (!user) throw new VaultBridgeError("denied");
+        if (!record || record.metadata.version !== input.expectedVersion)
+          throw new VaultBridgeError("conflict");
+        const deleted = { ...metadata, deleted: true };
+        this.records.set(key, { metadata: deleted, fields: {} });
+        return structuredClone(deleted);
+      case "get":
+        if (!user && !(grant?.read && grant.modelReadable))
+          throw new VaultBridgeError("denied");
+        if (!record || metadata.deleted)
+          throw new VaultBridgeError("not_found");
+        return {
+          version: metadata.version,
+          fields: structuredClone(record.fields),
+        };
+      case "use":
+        if (
+          !bot ||
+          !grant?.use ||
+          !grant.allowedOperations.includes(input.args.operation)
+        )
+          throw new VaultBridgeError("denied");
+        if (!record || metadata.deleted)
+          throw new VaultBridgeError("not_found");
+        if (input.args.operation === "instagram.read_metrics")
+          return { result: { metrics: { likes: 2, comments: 0, reach: 4 } } };
+        if (input.args.operation === "instagram.publish")
+          return { result: { mediaId: "123456789" } };
+        return { result: { commentId: "123456789" } };
+    }
+  }
+}

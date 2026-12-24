@@ -1,3 +1,4 @@
+import { ProjectSecrets } from "./secrets.js";
 import { ProjectRepos } from "./repos.js";
 import { BotsPage, ProjectSlackChannels } from "./bots.js";
 import {
@@ -56,6 +57,7 @@ import {
   AlertCircle,
   Code2,
   GitBranch,
+  KeyRound,
   ArrowLeft,
   Link as LinkIcon,
   Trash2,
@@ -95,7 +97,13 @@ import {
 import "./style.css";
 
 type Tab =
-  "Board" | "Planning" | "Documentation" | "Repos" | "Members" | "Activity";
+  | "Board"
+  | "Planning"
+  | "Documentation"
+  | "Repos"
+  | "Members"
+  | "Activity"
+  | "Secrets";
 const stateClass = (state: string) => state.toLowerCase().replaceAll(" ", "-");
 const shortDate = (date: string) =>
   new Date(date).toLocaleDateString(undefined, {
@@ -864,7 +872,7 @@ function App({
             setSlug(value);
             // Administrative sections are only available to project administrators.
             if (
-              (tab === "Members" || tab === "Activity") &&
+              (tab === "Members" || tab === "Activity" || tab === "Secrets") &&
               projects.find((p) => p.slug === value)?.role !== "Administrator"
             )
               setTab("Board");
@@ -896,7 +904,15 @@ function App({
                 "Planning",
                 "Documentation",
                 "Repos",
-                ...(role === "Administrator" ? ["Members", "Activity"] : []),
+                ...(role === "Administrator"
+                  ? [
+                      "Members",
+                      "Activity",
+                      ...(me?.principal.startsWith("cognito:")
+                        ? ["Secrets"]
+                        : []),
+                    ]
+                  : []),
               ] as Tab[]
             ).map((t) => {
               const Icon = {
@@ -906,6 +922,7 @@ function App({
                 Repos: GitBranch,
                 Members: Users,
                 Activity: History,
+                Secrets: KeyRound,
               }[t];
               return (
                 <button
@@ -1072,20 +1089,23 @@ function App({
               <div className="page-heading">
                 <div>
                   <h1>
-                    {tab === "Repos"
-                      ? "Repositories"
-                      : tab === "Board"
-                        ? "Work board"
-                        : tab === "Planning"
-                          ? "Planning"
-                          : tab === "Documentation"
-                            ? "Documentation"
-                            : tab === "Activity"
-                              ? "Project activity"
-                              : "Project members"}
+                    {tab === "Secrets"
+                      ? "Secrets"
+                      : tab === "Repos"
+                        ? "Repositories"
+                        : tab === "Board"
+                          ? "Work board"
+                          : tab === "Planning"
+                            ? "Planning"
+                            : tab === "Documentation"
+                              ? "Documentation"
+                              : tab === "Activity"
+                                ? "Project activity"
+                                : "Project members"}
                   </h1>
                 </div>
                 {tab !== "Activity" &&
+                  tab !== "Secrets" &&
                   tab !== "Repos" &&
                   canWrite &&
                   (loading || (!emptyWork && !emptyGuide)) && (
@@ -1681,6 +1701,13 @@ function App({
                     </article>
                   </div>
                 </>
+              ) : tab === "Secrets" ? (
+                role === "Administrator" &&
+                me?.principal.startsWith("cognito:") ? (
+                  <ProjectSecrets key={slug} project={slug} />
+                ) : (
+                  <p>Secret permission required.</p>
+                )
               ) : tab === "Activity" ? (
                 <ProjectActivity key={slug} project={slug} />
               ) : tab === "Repos" ? (

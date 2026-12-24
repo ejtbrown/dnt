@@ -41,12 +41,17 @@ test("avatar generation has its own OpenAI credential in both IAM policies", () 
     const statements = policy.Properties.PolicyDocument.Statement;
     assert.ok(
       statements.some(
-        (statement: { Action: string | string[]; Resource: string | string[] }) =>
+        (statement: {
+          Action: string | string[];
+          Resource: string | string[];
+        }) =>
           [statement.Action].flat().includes("secretsmanager:GetSecretValue") &&
           [statement.Resource].flat().includes(avatarArn),
       ),
     );
-    assert.ok(!JSON.stringify(statements).includes("secret:dnt/openclaw/openai"));
+    assert.ok(
+      !JSON.stringify(statements).includes("secret:dnt/openclaw/openai"),
+    );
   }
 });
 test("data is retained and recoverable, with no idle compute infrastructure", () => {
@@ -480,4 +485,74 @@ test("change notifications use a bounded stream worker and private SNS, no persi
   );
   assert.equal(publish.length, 1);
   assert.notEqual(publish[0].Resource, "*");
+});
+
+test("Vault producer permissions attach only to the original API role and exact queue/table", () => {
+  const bridge = config.vaultBridge;
+  assert.ok(bridge);
+  const queue =
+    "arn:aws:sqs:" +
+    config.region +
+    ":" +
+    config.account +
+    ":dnt-app-vault-requests";
+  const table =
+    "arn:aws:dynamodb:" +
+    config.region +
+    ":" +
+    config.account +
+    ":table/" +
+    bridge.tableName;
+  let found = 0;
+  for (const [id, policy] of Object.entries(
+    serviceTemplate.findResources("AWS::IAM::Policy"),
+  )) {
+    const statements = policy.Properties.PolicyDocument.Statement as any[];
+    for (const statement of statements) {
+      if ([statement.Resource].flat().includes(queue)) {
+        assert.ok(id.startsWith("ApiFunctionServiceRoleDefaultPolicy"));
+        assert.deepEqual([statement.Action].flat(), ["sqs:SendMessage"]);
+        assert.deepEqual([statement.Resource].flat(), [queue]);
+        found++;
+      }
+      if ([statement.Resource].flat().includes(table)) {
+        assert.ok(id.startsWith("ApiFunctionServiceRoleDefaultPolicy"));
+        assert.deepEqual([statement.Action].flat(), ["dynamodb:GetItem"]);
+        assert.deepEqual([statement.Resource].flat(), [table]);
+        found++;
+      }
+    }
+  }
+  assert.equal(found, 2);
+  const functions = serviceTemplate.findResources("AWS::Lambda::Function");
+  const api = Object.entries(functions).find(([id]) =>
+    id.startsWith("ApiFunction"),
+  )!;
+  assert.ok(
+    api[1].Properties.Role["Fn::GetAtt"][0].startsWith(
+      "ApiFunctionServiceRole",
+    ),
+  );
+  assert.equal(api[1].Properties.Timeout, 15);
+  assert.deepEqual(
+    api[1].Properties.Environment.Variables.VAULT_BRIDGE_QUEUE_URL,
+    bridge.queueUrl,
+  );
+  assert.deepEqual(
+    api[1].Properties.Environment.Variables.VAULT_BRIDGE_RESPONSE_TABLE,
+    bridge.tableName,
+  );
+  assert.deepEqual(
+    api[1].Properties.Environment.Variables.VAULT_BRIDGE_PUBLIC_KEY_PEM,
+    bridge.publicKeyPem,
+  );
+  assert.match(bridge.publicKeyPem, /^-----BEGIN PUBLIC KEY-----/);
+  assert.ok(!bridge.publicKeyPem.includes("PRIVATE KEY"));
+  for (const [id, fn] of Object.entries(functions))
+    if (id !== api[0])
+      assert.ok(
+        !Object.keys(fn.Properties.Environment?.Variables ?? {}).some((key) =>
+          key.startsWith("VAULT_BRIDGE_"),
+        ),
+      );
 });
