@@ -110,6 +110,12 @@ export const vaultReadSchema = z.strictObject({
   fields: fieldsSchema,
 });
 const socialId = z.string().regex(/^\d{1,32}$/);
+// Matches broker request IDs exactly: lower-case canonical UUID version 4.
+export const publicationIdSchema = z
+  .string()
+  .regex(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  );
 const socialText = z
   .string()
   .min(1)
@@ -134,7 +140,10 @@ export const useInput = z.discriminatedUnion("operation", [
   }),
   z.strictObject({
     operation: z.literal("instagram.publish"),
-    parameters: z.strictObject({ imageUrl, caption: socialText }),
+    parameters: z.union([
+      z.strictObject({ imageUrl, caption: socialText }),
+      z.strictObject({ publicationId: publicationIdSchema }),
+    ]),
   }),
   z.strictObject({
     operation: z.literal("instagram.comment"),
@@ -153,6 +162,12 @@ export const useResultSchemas = {
       comments: z.number().int().nonnegative(),
     }),
   }),
-  "instagram.publish": z.strictObject({ mediaId: socialId }),
+  "instagram.publish": z.union([
+    z.strictObject({ mediaId: socialId }),
+    z.strictObject({
+      publicationId: publicationIdSchema,
+      status: z.literal("pending"),
+    }),
+  ]),
   "instagram.comment": z.strictObject({ commentId: socialId }),
 } as const;

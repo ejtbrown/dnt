@@ -657,6 +657,13 @@ function SecretEditor({
         </label>
         <fieldset disabled={!perms.use || busy}>
           <legend>Allowed operations</legend>
+          <p className="muted">
+            Instagram publishing includes starting an authorized publication and
+            resuming its pending publication ID. A bot must keep the same ID,
+            wait at least one minute between polls, and stop on an uncertain
+            result instead of creating a duplicate post. The broker only accepts
+            an enrolled account and approved media origin.
+          </p>
           {allowedSecretOperations.map((operation) => (
             <label key={operation}>
               <input

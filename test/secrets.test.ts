@@ -8,7 +8,11 @@ import { synchronizeBot } from "../src/bots/sync.js";
 import type { Bot } from "../src/bots/model.js";
 import { SyntheticVault } from "../src/api/synthetic-vault.js";
 import { noSecretGrant } from "../src/shared/secrets.js";
-import type { VaultBridge, VaultRequest } from "../src/api/vault-bridge.js";
+import {
+  VaultBridgeError,
+  type VaultBridge,
+  type VaultRequest,
+} from "../src/api/vault-bridge.js";
 
 const admin = "cognito:local-developer";
 const viewer = "cognito:viewer";
@@ -487,4 +491,227 @@ test("legacy elevated bot and unmanaged IAM identity cannot acquire administrato
     ).status,
     403,
   );
+});
+
+test("Instagram publication continuation is scoped, grant-bound, and never exposes stored credentials", async () => {
+  const { call, db, bot, principal, id, path } = await setup(
+    new SyntheticVault(),
+  );
+  const prepare = {
+    operation: "instagram.publish",
+    parameters: {
+      imageUrl: "https://example.invalid/synthetic.jpg",
+      caption: "synthetic-caption-not-persisted",
+    },
+  };
+  const grant = {
+    ...noSecretGrant(),
+    use: true,
+    allowedOperations: ["instagram.publish"],
+  };
+  assert.equal(
+    (
+      await call("POST", "/projects/WORK/secrets", {
+        id,
+        name: "Synthetic social account",
+      })
+    ).status,
+    201,
+  );
+  assert.equal(
+    (
+      await call(
+        "PUT",
+        path + "/value",
+        { fields: { accessToken: marker, accountId: "123" } },
+        0,
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await call("PUT", path + "/grants/" + bot.id, grant, 1)).status,
+    200,
+  );
+  const pending = await call(
+    "POST",
+    path + "/use",
+    prepare,
+    undefined,
+    principal,
+  );
+  assert.equal(pending.status, 200);
+  assert.equal(pending.body.result.status, "pending");
+  const publicationId = pending.body.result.publicationId;
+  assert.match(
+    publicationId,
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  );
+  const resume = {
+    operation: "instagram.publish",
+    parameters: { publicationId },
+  };
+  assert.equal(
+    (
+      await call(
+        "POST",
+        path + "/use",
+        { ...resume, parameters: { publicationId, caption: "another" } },
+        undefined,
+        principal,
+      )
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await call(
+        "POST",
+        path + "/use",
+        {
+          ...resume,
+          parameters: { publicationId: publicationId.toUpperCase() },
+        },
+        undefined,
+        principal,
+      )
+    ).status,
+    400,
+  );
+  assert.equal((await call("POST", path + "/use", resume)).status, 403);
+  assert.equal(
+    (await call("POST", path + "/value/reveal", {}, undefined, principal))
+      .status,
+    403,
+  );
+  const otherId = randomUUID(),
+    otherPath = "/projects/WORK/secrets/" + otherId;
+  assert.equal(
+    (
+      await call("POST", "/projects/WORK/secrets", {
+        id: otherId,
+        name: "Other synthetic",
+      })
+    ).status,
+    201,
+  );
+  assert.equal(
+    (
+      await call(
+        "PUT",
+        otherPath + "/value",
+        { fields: { accessToken: marker, accountId: "123" } },
+        0,
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await call("PUT", otherPath + "/grants/" + bot.id, grant, 1)).status,
+    200,
+  );
+  assert.equal(
+    (await call("POST", otherPath + "/use", resume, undefined, principal))
+      .status,
+    403,
+  );
+  const final = await call("POST", path + "/use", resume, undefined, principal);
+  assert.deepEqual(final.body, { result: { mediaId: "123456789" } });
+  assert.equal(final.headers!["cache-control"], "no-store");
+  assert.deepEqual(
+    (await call("POST", path + "/use", resume, undefined, principal)).body,
+    final.body,
+  );
+  assert.equal(
+    (await call("PUT", path + "/grants/" + bot.id, noSecretGrant(), 2)).status,
+    200,
+  );
+  assert.equal(
+    (await call("POST", path + "/use", resume, undefined, principal)).status,
+    403,
+  );
+  const dump = JSON.stringify([...db.rows]);
+  for (const value of [
+    marker,
+    publicationId,
+    prepare.parameters.caption,
+    prepare.parameters.imageUrl,
+  ])
+    assert.ok(!dump.includes(value));
+});
+
+test("Instagram publish responses reject wrong continuation IDs and ambiguous operations never replay", async () => {
+  const real = new SyntheticVault();
+  let count = 0,
+    mode = "wrong";
+  const bridge: VaultBridge = {
+    request: async (req: VaultRequest) => {
+      if (
+        req.operation === "use" &&
+        req.args.operation === "instagram.publish"
+      ) {
+        count++;
+        if (mode === "wrong")
+          return { result: { publicationId: randomUUID(), status: "pending" } };
+        if (mode === "leak")
+          return {
+            result: {
+              publicationId: req.requestId,
+              status: "pending",
+              accessToken: marker,
+            },
+          };
+        if (mode === "uncertain") throw new VaultBridgeError("indeterminate");
+      }
+      return real.request(req);
+    },
+  };
+  const { call, bot, principal, id, path } = await setup(bridge);
+  assert.equal(
+    (await call("POST", "/projects/WORK/secrets", { id, name: "Synthetic" }))
+      .status,
+    201,
+  );
+  assert.equal(
+    (
+      await call(
+        "PUT",
+        path + "/grants/" + bot.id,
+        {
+          ...noSecretGrant(),
+          use: true,
+          allowedOperations: ["instagram.publish"],
+        },
+        1,
+      )
+    ).status,
+    200,
+  );
+  const prepare = {
+    operation: "instagram.publish",
+    parameters: {
+      imageUrl: "https://example.invalid/synthetic.jpg",
+      caption: "fixture",
+    },
+  };
+  assert.equal(
+    (await call("POST", path + "/use", prepare, undefined, principal)).status,
+    502,
+  );
+  mode = "leak";
+  const leak = await call("POST", path + "/use", prepare, undefined, principal);
+  assert.equal(leak.status, 502);
+  assert.ok(!JSON.stringify(leak).includes(marker));
+  mode = "uncertain";
+  const uncertain = await call(
+    "POST",
+    path + "/use",
+    prepare,
+    undefined,
+    principal,
+  );
+  assert.equal(uncertain.status, 503);
+  assert.match(uncertain.body.error, /Do not start another publication/);
+  assert.match(uncertain.body.error, /publication ID [0-9a-f-]{36}/);
+  assert.equal(count, 3);
 });

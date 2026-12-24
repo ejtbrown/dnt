@@ -39,3 +39,27 @@ The transport is injected through VaultBridge.request(VaultRequest). Each reques
 The production broker, queue and response table are separately provisioned and must be verified before enabling this configuration. The worker's mount and provider-operation boundaries remain authoritative; the synthetic adapter is not evidence of provider availability.
 
 For local testing only, `DNT_SYNTHETIC_VAULT=true npm run dev` enables an in-memory fixture with a conspicuous warning. Never enter real credentials into this fixture. Its values disappear on restart while local catalog metadata can remain. Browser test config explicitly enables this isolated synthetic fixture. Real Vault, AWS and social services are not contacted by these tests.
+
+## Instagram publication continuation
+
+An enrolled bot with per-secret Tool-only Use and allowed `instagram.publish` sends one start request to `POST /agent/v1/projects/{project}/secrets/{id}/use`:
+
+```json
+{
+  "operation": "instagram.publish",
+  "parameters": {
+    "imageUrl": "https://approved-media.example/photo.jpg",
+    "caption": "Example caption"
+  }
+}
+```
+
+The broker validates its explicit project, secret, Instagram professional account, allowed operation, and operator-controlled static public HTTPS media origin/path (JPEG only, no signed query, redirects, proxy or arbitrary URL) before the provider call. A successful prepare returns only:
+
+```json
+{ "result": { "publicationId": "<opaque UUID v4>", "status": "pending" } }
+```
+
+Keep the same opaque publication ID; wait at least one minute before repeating an authorized continuation request containing only `{"operation":"instagram.publish","parameters":{"publicationId":"<same UUID v4>"}}`. The worker binds continuation to the original project, secret, bot identity and account, uses CAS to reserve the poll interval, and limits the processing window. A completed result is `{"result":{"mediaId":"<numeric ID>"}}`. Never reconstruct another start request because a publication is pending or its result is uncertain. A definite indeterminate error includes the safe publication ID; stop and reconcile the existing publication with account records before deciding whether any further action is needed. No access token, container ID or provider error is returned to the model. Grant revocation prevents subsequent use/resume. Pending state belongs to broker-only Vault paths, not DNT records.
+
+The actual Meta provider remains disabled by default. Deployment requires the compatible producer schema and worker release together, provisioned provider-specific account/secret and approved static image origin, explicit owner authorization/account enrollment, verified permissions and a controlled synthetic or owner-authorized acceptance test before enabling any live account operation. No real Meta account is enrolled by the application or these tests.

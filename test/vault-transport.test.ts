@@ -382,3 +382,64 @@ test("GitHub OAuth verification and bot grants pass through the existing encrypt
   );
   assert.deepEqual(denied.counts(), { sends: 0, reads: 0 });
 });
+
+test("Instagram publish continuation uses the same exact ID across encrypted broker responses", async () => {
+  const publicationId = randomUUID();
+  const start: VaultRequest = {
+    requestId: publicationId,
+    project: "FIXTURE",
+    actor: botActor,
+    secretId: randomUUID(),
+    operation: "use",
+    grant: { ...grant, allowedOperations: ["instagram.publish"] },
+    args: useInput.parse({
+      operation: "instagram.publish",
+      parameters: {
+        imageUrl: "https://example.invalid/fixture.jpg",
+        caption: marker,
+      },
+    }),
+  };
+  const pending = { result: { publicationId, status: "pending" } };
+  const first = fixture(start, { ok: true, value: pending });
+  assert.deepEqual(await first.bridge.request(start), pending);
+  const resume: VaultRequest = {
+    ...start,
+    requestId: randomUUID(),
+    args: useInput.parse({
+      operation: "instagram.publish",
+      parameters: { publicationId },
+    }),
+  };
+  assert.doesNotThrow(() => authorizeRequest(resume));
+  const waiting = fixture(resume, { ok: true, value: pending });
+  assert.deepEqual(await waiting.bridge.request(resume), pending);
+  const done = fixture(resume, {
+    ok: true,
+    value: { result: { mediaId: "123" } },
+  });
+  assert.deepEqual(await done.bridge.request(resume), {
+    result: { mediaId: "123" },
+  });
+  const wrong = fixture(resume, {
+    ok: true,
+    value: { result: { publicationId: randomUUID(), status: "pending" } },
+  });
+  await assert.rejects(
+    wrong.bridge.request(resume),
+    (e: unknown) => e instanceof VaultBridgeError && e.code === "indeterminate",
+  );
+  for (const args of [
+    { publicationId: publicationId.toUpperCase() },
+    { publicationId, caption: "invalid" },
+    { publicationId: "not-uuid" },
+  ])
+    assert.equal(
+      useInput.safeParse({ operation: "instagram.publish", parameters: args })
+        .success,
+      false,
+    );
+  assert.ok(
+    Object.values(first.ciphertext()).every((s) => !s.includes(marker)),
+  );
+});
