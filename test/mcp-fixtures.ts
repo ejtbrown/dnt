@@ -12,7 +12,9 @@ export const redirectUri =
   "https://chatgpt.com/connector_platform_oauth_redirect";
 export const admin = "cognito:11111111-1111-4111-8111-111111111111";
 export const member = "cognito:22222222-2222-4222-8222-222222222222";
-export function fixture() {
+export function fixture(
+  client = { id: clientId, name: "ChatGPT", redirects: [redirectUri] },
+) {
   const db = new MemoryStore(),
     serviceDb = new MemoryStore();
   const fixture = {
@@ -32,8 +34,8 @@ export function fixture() {
     db,
     {
       async resolve(id) {
-        if (id !== clientId) throw new Error("Invalid test client");
-        return { id, name: "ChatGPT", redirects: [redirectUri] };
+        if (id !== client.id) throw new Error("Invalid test client");
+        return client;
       },
     },
     {
@@ -80,11 +82,16 @@ export const formRequest = (
     },
     body: new URLSearchParams(data),
   });
-export async function begin(f: Fixture, scope = "dnt:read dnt:write") {
+export async function begin(
+  f: Fixture,
+  scope = "dnt:read dnt:write",
+  client = clientId,
+  callback = redirectUri,
+) {
   const verifier = randomBytes(32).toString("base64url");
   const query = {
-    client_id: clientId,
-    redirect_uri: redirectUri,
+    client_id: client,
+    redirect_uri: callback,
     response_type: "code",
     resource: `${origin}/mcp`,
     scope,
