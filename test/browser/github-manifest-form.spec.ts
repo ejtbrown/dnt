@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { test, expect } from "@playwright/test";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -23,7 +24,56 @@ for (const kind of ["personal", "organization"] as const) {
           referer: req.headers.referer,
         };
         const fields = new URLSearchParams(received.body);
-        const manifest = JSON.parse(fields.get("manifest") ?? "{}");
+        let manifest: any;
+        // Unlike an echo fixture, emulate the documented GitHub manifest
+        // validator: both homepage and inactive webhook URL are mandatory,
+        // and the exact safe DNT callback and operation configuration matters.
+        try {
+          assert.deepEqual([...fields.keys()], ["manifest"]);
+          manifest = JSON.parse(fields.get("manifest") ?? "{}");
+          const home = new URL("/", baseURL!).href;
+          assert.match(manifest.name, /^[A-Za-z0-9-]{1,34}$/);
+          assert.equal(manifest.url, home);
+          assert.deepEqual(manifest.hook_attributes, {
+            url: home,
+            active: false,
+          });
+          assert.equal(
+            manifest.redirect_url,
+            new URL("/?dnt_github=manifest", home).href,
+          );
+          assert.deepEqual(manifest.callback_urls, [
+            new URL("/?dnt_github=oauth", home).href,
+          ]);
+          const setup = new URL(manifest.setup_url);
+          const repoId = setup.searchParams.get("repoId");
+          assert.match(repoId ?? "", /^[a-f0-9-]{36}$/);
+          assert.equal(
+            setup.href,
+            new URL(`/?dnt_github=install&repoId=${repoId}`, home).href,
+          );
+          assert.deepEqual(manifest.default_permissions, {
+            contents: "write",
+            pull_requests: "write",
+            metadata: "read",
+          });
+          assert.deepEqual(manifest.default_events, []);
+          assert.equal(manifest.public, false);
+          assert.equal(manifest.request_oauth_on_install, false);
+          assert.equal(manifest.setup_on_update, true);
+          assert.match(
+            new URL(req.url!, "http://localhost").searchParams.get("state") ??
+              "",
+            /^[a-f0-9]{64}$/,
+          );
+        } catch {
+          res
+            .writeHead(422, { "content-type": "text/plain" })
+            .end(
+              "Invalid GitHub App configuration: missing or invalid documented manifest field",
+            );
+          return;
+        }
         const callback = new URL(manifest.redirect_url);
         callback.searchParams.set(
           "state",

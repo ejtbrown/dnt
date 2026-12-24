@@ -24,7 +24,7 @@ async function setup(
       db,
       new MemoryBlobs(),
       new MemoryDirectory(true, [admin]),
-      "https://dnt.example.test",
+      "https://dnt.ejtbrown.com",
       "123456789012",
       true,
       undefined,
@@ -143,7 +143,23 @@ test("manifest state is one-use, short-lived, actor/project/repo bound; role res
     begin.body.url,
     "https://github.com/organizations/owner/settings/apps/new",
   );
-  assert.equal(begin.body.manifest.public, false);
+  assert.deepEqual(begin.body.manifest, {
+    name: `DNT-WORK-${repoId.replaceAll("-", "").slice(0, 16)}`,
+    url: "https://dnt.ejtbrown.com/",
+    hook_attributes: { url: "https://dnt.ejtbrown.com/", active: false },
+    redirect_url: "https://dnt.ejtbrown.com/?dnt_github=manifest",
+    setup_url: `https://dnt.ejtbrown.com/?dnt_github=install&repoId=${repoId}`,
+    callback_urls: ["https://dnt.ejtbrown.com/?dnt_github=oauth"],
+    public: false,
+    request_oauth_on_install: false,
+    setup_on_update: true,
+    default_permissions: {
+      contents: "write",
+      pull_requests: "write",
+      metadata: "read",
+    },
+    default_events: [],
+  });
   assert.equal(
     begin.body.manifest.default_permissions.administration,
     undefined,
