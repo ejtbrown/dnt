@@ -10,6 +10,10 @@ import type { SecretVaultMetadata } from "../shared/secrets.js";
 export class SyntheticVault implements VaultBridge {
   readonly synthetic = true;
   private projects = new Set<string>();
+  private publications = new Map<
+    string,
+    { project: string; secretId: string; principal: string }
+  >();
   private records = new Map<
     string,
     { metadata: SecretVaultMetadata; fields: Record<string, string> }
@@ -78,8 +82,30 @@ export class SyntheticVault implements VaultBridge {
           throw new VaultBridgeError("not_found");
         if (input.args.operation === "instagram.read_metrics")
           return { result: { metrics: { likes: 2, comments: 0, reach: 4 } } };
-        if (input.args.operation === "instagram.publish")
-          return { result: { mediaId: "123456789" } };
+        if (input.args.operation === "instagram.publish") {
+          if ("publicationId" in input.args.parameters) {
+            const id = input.args.parameters.publicationId;
+            const pending = this.publications.get(id);
+            if (
+              !pending ||
+              pending.project !== project ||
+              pending.secretId !== input.secretId ||
+              pending.principal !== actor.principal
+            )
+              throw new VaultBridgeError("denied");
+            // Fixture completes immediately on resume. Real worker enforces
+            // its one-minute poll period, CAS and provider-state checks.
+            return { result: { mediaId: "123456789" } };
+          }
+          this.publications.set(input.requestId, {
+            project,
+            secretId: input.secretId,
+            principal: actor.principal,
+          });
+          return {
+            result: { publicationId: input.requestId, status: "pending" },
+          };
+        }
         return { result: { commentId: "123456789" } };
     }
   }

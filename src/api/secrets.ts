@@ -217,6 +217,7 @@ export class ProjectSecrets {
       operation: VaultOperation,
       otherChecks: Check[] = [],
       grant?: SecretGrant,
+      requestId = randomUUID(),
     ) => {
       // Authorization is linearized here. An already-authorized operation may
       // finish during revocation, but subsequent requests observe the new grant.
@@ -233,7 +234,7 @@ export class ProjectSecrets {
         ...operation,
         project: slug,
         actor,
-        requestId: randomUUID(),
+        requestId,
         ...(grant ? { grant } : {}),
       } as VaultRequest;
       return await this.bridge!.request(payload);
@@ -532,15 +533,48 @@ export class ProjectSecrets {
       // Reject any extra upstream fields, strings or payloads; only typed
       // operation output may become model-visible. Broker also enforces and
       // strips credentials. Never forward an arbitrary provider response.
-      const raw = await request(
-        { operation: "use", secretId: id, args },
-        secretChecks,
-        trustedGrant,
-      );
+      const requestId = randomUUID();
+      let raw: unknown;
+      try {
+        raw = await request(
+          { operation: "use", secretId: id, args },
+          secretChecks,
+          trustedGrant,
+          requestId,
+        );
+      } catch (error) {
+        if (
+          args.operation === "instagram.publish" &&
+          error instanceof VaultBridgeError &&
+          error.code === "indeterminate"
+        ) {
+          const publicationId =
+            "publicationId" in args.parameters
+              ? args.parameters.publicationId
+              : requestId;
+          throw new SecretError(
+            503,
+            `Instagram publication outcome is uncertain (publication ID ${publicationId}). Do not start another publication or automatically retry; reconcile the existing publication first.`,
+          );
+        }
+        throw error;
+      }
       const resultSchema = z.strictObject({
         result: useResultSchemas[args.operation],
       });
-      return safe(wire(resultSchema, raw));
+      const decoded = wire(resultSchema, raw);
+      if (
+        args.operation === "instagram.publish" &&
+        "publicationId" in decoded.result
+      ) {
+        const expected =
+          "publicationId" in args.parameters
+            ? args.parameters.publicationId
+            : requestId;
+        if (decoded.result.publicationId !== expected)
+          throw new SecretError(502, "Invalid Vault publication response");
+      }
+      return safe(decoded);
     }
     throw new SecretError(405, "Unsupported secret operation");
   }

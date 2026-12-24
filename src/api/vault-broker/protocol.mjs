@@ -89,6 +89,7 @@ export function validateUseArgs(args) {
   if (args.operation==="instagram.read_metrics") {
     exact(p,["mediaId"]); string(p.mediaId,32,ID);
   } else if (args.operation==="instagram.publish") {
+    if(Object.hasOwn(p??{},"publicationId")){exact(p,["publicationId"]);requestId(p.publicationId);return args;}
     exact(p,["imageUrl","caption"]);
     string(p.imageUrl,2048); text(p.caption,2200);
     let url;
@@ -162,7 +163,8 @@ export function validateResult(req,value) {
       exact(inner,["metrics"]); exact(inner.metrics,["likes","comments","reach"]);
       for(const key of ["likes","comments","reach"]) int(inner.metrics[key],0);
     } else if(req.args.operation==="instagram.publish"){
-      exact(inner,["mediaId"]); string(inner.mediaId,32,ID);
+      if(Object.hasOwn(inner??{},"publicationId")){exact(inner,["publicationId","status"]);requestId(inner.publicationId);if(inner.status!=="pending"||inner.publicationId!==(req.args.parameters.publicationId??req.requestId))fail();}
+      else{exact(inner,["mediaId"]); string(inner.mediaId,32,ID);}
     } else {
       exact(inner,["commentId"]); string(inner.commentId,32,ID);
     }
