@@ -1,0 +1,27 @@
+# Repository GitHub App authorization (offline application stage)
+
+Repository ownership/registration retains existing DNT global and project Administrator restrictions. Within a registered repository, a human project Administrator using the authenticated web UI may opt in a dedicated GitHub App and configure bot grants. Existing repositories remain unchanged and unapproved unless explicitly selected. No migration of SecurityBot is performed.
+
+The UI creates a private GitHub App manifest using the official GitHub App registration flow, with repository metadata read, contents write and pull requests write; no webhook, administration permissions, bypass privilege, or user OAuth token. Select the owning account/organization and only the intended repository. The original DNT tab remains open while a separate GitHub tab completes registration. The callback sends its short-lived code/state over a same-origin BroadcastChannel and removes the query from history immediately. The server stores only SHA-256 of random state, tied to actor, signed Cognito session identifier, project, exact repository record/version and a ten-minute expiry. It consumes state before invoking the broker, never storing or logging the code. An ambiguous conversion enters recovery_required; an operator must reconcile the GitHub App and Vault credential record rather than replaying the code.
+
+The broker alone converts the manifest code and keeps GitHub App credentials under the dedicated in-project Vault internal path `__github_app_<repo UUID>`, which must be inaccessible through generic project-secret operations. The DNT record stores only verified App ID/slug, installation and repository IDs, broker version and grant data. Repository ID is recorded in the existing globally unique registry after verification. Verification checks IDs, owner/name and permission shape through App authentication; a callback installation ID is merely an untrusted hint. The user explicitly verifies it by authorizing the GitHub App user OAuth flow. A second one-use state and PKCE verifier are bound to the signed DNT session, principal, repository record/version and requested installation ID. The original tab keeps the verifier in memory only. The broker must verify the authorized GitHub user has administrator authority on the exact numeric repo ID and access to the specific installation, then revoke the transient GitHub user token. Browser or server state cannot prove GitHub authority by itself. The DNT metadata includes the verified GitHub user ID. Existing registry identity cannot be edited or removed while an authorization record exists. Unconsumed registration can be cancelled; a registered App requires operator decommissioning and revocation in GitHub. Disabling DNT grants alone does not uninstall an App or revoke an already issued token.
+
+Each registered ready managed bot must also be an active member of this project, and have individual Read, Publish PR, Merge PR permissions. Missing permissions deny operations. Every grant binds to membership epoch, and re-enrollment invalidates old grants. No bot can self-grant. DNT checks authorization transactionally before each typed use operation and the broker independently narrows installation tokens to the exact verified repository and required operation. GitHub branch protection, required checks and review rules remain in force. No raw signing keys or installation tokens reach bot/model context.
+
+## Private endpoint contract
+
+`/api/v1/projects/{project}/repos/{id}/authorization` human project admin only:
+
+- GET / metadata status; GET /bots eligible active project bots.
+- POST /begin {accountType}, If-Match auth version (0 initially) → manifest and one-time state (not persisted in plaintext).
+- POST /complete {state,code}, If-Match auth version → verified App metadata, awaiting installation.
+- DELETE /cancel, If-Match auth version → cancel unconsumed registration.
+- POST /oauth_begin {installationId}, If-Match auth version → GitHub user authorization URL, one-use state and PKCE verifier (memory only).
+- POST /verify {state,code,codeVerifier}, If-Match auth version → exact App/install/repo IDs, verified GitHub administrator user ID and authorized state. The installation ID is server-bound to the consumed OAuth state.
+- PUT /grants/{botId}, If-Match auth version, {read,publish,merge}; all false revokes.
+
+`/agent/v1/projects/{project}/repos/{id}/authorization/use` POST accepts typed `github.read`, `github.publish`, `github.merge` requests corresponding to the bot grant, returning only validated operation results. No arbitrary shell commands, URLs or token returns. The GitHub broker transport and real local runner Git credential integration are separate deployment stages; DNT does not claim installed/live authorization without bridge verification.
+
+The application constructor accepts an optional `RepoAuthorizationBridge`. Production uses the existing encrypted SQS/DynamoDB Vault bridge and same producer role (no new permission); `vaultBridge.githubRepositoryAuthorization` must explicitly be true and the updated broker must support the OAuth proof contract. Missing configuration returns 503. The feature remains disabled by default. Local isolated development fixture requires `DNT_SYNTHETIC_GITHUB=true` and warns explicitly. Browser tests use only simulated GitHub callbacks, with no network access to GitHub.
+
+GitHub manifest reference: https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest

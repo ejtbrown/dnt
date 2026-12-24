@@ -19,6 +19,7 @@ export default defineConfig({
     env: {
       DNT_LOCAL_DIRECTORY: ".local/browser-test",
       DNT_SYNTHETIC_VAULT: "true",
+      DNT_SYNTHETIC_GITHUB:"true",
     },
   },
 });

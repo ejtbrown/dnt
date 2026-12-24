@@ -1,3 +1,4 @@
+import type { RepoAuthRequest } from "../src/api/repo-auth-bridge.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
@@ -66,7 +67,7 @@ const grant = secretGrantInput.parse({
   allowedOperations: ["instagram.read_metrics"],
 });
 function fixture(
-  input: VaultRequest,
+  input: VaultRequest | RepoAuthRequest,
   result: unknown,
   options: {
     sendFailure?: boolean;
@@ -313,4 +314,71 @@ test("DNT value and operation limits match the stricter wire schema", () => {
     },
   ])
     assert.equal(useInput.safeParse(args).success, false);
+});
+
+test("GitHub OAuth verification and bot grants pass through the existing encrypted producer only", async () => {
+  const repoId = randomUUID();
+  const verify: RepoAuthRequest = {
+    requestId: randomUUID(),
+    project: "FIXTURE",
+    actor,
+    operation: "github.verify_installation",
+    expectedVersion: 1,
+    args: {
+      repoId,
+      appId: "12345",
+      installationId: "789",
+      repository: "owner/repo",
+      expectedRepositoryId: "54321",
+      userAuthorizationCode: "synthetic-not-a-real-credential",
+      codeVerifier: "A".repeat(43),
+      redirectUri: "https://dnt.ejtbrown.com/?dnt_github=oauth",
+    },
+  };
+  const answer = {
+    appId: "12345",
+    installationId: "789",
+    repositoryId: "54321",
+    repository: "owner/repo",
+    authorizedGithubUserId: "87654",
+    permissions: { contents: "write", pullRequests: "write" },
+    version: 2,
+  };
+  const f = fixture(verify, { ok: true, value: answer });
+  assert.deepEqual(await f.bridge.request(verify), answer);
+  assert.deepEqual(f.counts(), { sends: 1, reads: 1 });
+  assert.ok(
+    Object.values(f.ciphertext()).every(
+      (value) =>
+        !value.includes(marker) && !value.includes(verify.args.codeVerifier),
+    ),
+  );
+  const bot: RepoAuthRequest = {
+    requestId: randomUUID(),
+    project: "FIXTURE",
+    actor: botActor,
+    operation: "github.repository_use",
+    args: {
+      repoId,
+      repositoryId: "54321",
+      operation: "github.merge",
+      parameters: { number: 7, expectedHeadSha: "a".repeat(40) },
+    },
+    repositoryGrant: {
+      repoId,
+      repositoryId: "54321",
+      read: false,
+      publish: false,
+      merge: false,
+    },
+  };
+  const denied = fixture(bot, {
+    ok: true,
+    value: { sha: "b".repeat(40), merged: true },
+  });
+  await assert.rejects(
+    denied.bridge.request(bot),
+    (e: unknown) => e instanceof VaultBridgeError && e.code === "denied",
+  );
+  assert.deepEqual(denied.counts(), { sends: 0, reads: 0 });
 });

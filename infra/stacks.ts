@@ -151,6 +151,7 @@ export class AppStack extends Stack {
               VAULT_BRIDGE_QUEUE_URL: config.vaultBridge.queueUrl,
               VAULT_BRIDGE_RESPONSE_TABLE: config.vaultBridge.tableName,
               VAULT_BRIDGE_PUBLIC_KEY_PEM: config.vaultBridge.publicKeyPem,
+              GITHUB_REPO_AUTH_ENABLED: String(config.vaultBridge.githubRepositoryAuthorization === true),
             }
           : {}),
       },

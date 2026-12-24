@@ -3,6 +3,8 @@ import {
   constants, privateDecrypt, publicEncrypt, randomBytes,
 } from "node:crypto";
 
+import {GITHUB_OPERATIONS,validateGithubRequest,authorizeGithubRequest,validateGithubResult} from "./github-schema.mjs";
+
 export const VERSION = 1;
 export const MAX_LIFETIME_MS = 25_000;
 const MAX_ENVELOPE_BYTES = 100_000;
@@ -14,7 +16,7 @@ const BOT_PRINCIPAL = /^iam:arn:aws:iam::\d{12}:role\/[^\s#]+$/;
 const HUMAN_PRINCIPAL = /^cognito:[^\s#]+$/;
 const NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 const ID = /^\d{1,32}$/;
-export const OPERATIONS = Object.freeze(["provision","metadata","put","get","soft_delete","use"]);
+export const OPERATIONS = Object.freeze(["provision","metadata","put","get","soft_delete","use",...GITHUB_OPERATIONS]);
 export const TOOL_OPERATIONS = Object.freeze(["instagram.read_metrics","instagram.publish","instagram.comment"]);
 export const ERROR_CODES = Object.freeze(["conflict","denied","invalid_request","not_found","unavailable","timeout","indeterminate","operation_disabled","not_provisioned"]);
 
@@ -100,10 +102,12 @@ export function validateUseArgs(args) {
   return args;
 }
 export function validateRequest(req) {
-  exact(req,["requestId","operation","project","actor"],["secretId","fields","expectedVersion","grant","args"]);
+  exact(req,["requestId","operation","project","actor"],["secretId","fields","expectedVersion","grant","args","repositoryGrant"]);
   requestId(req.requestId); projectSlug(req.project);
   if(!OPERATIONS.includes(req.operation)) fail();
   validateActor(req.actor,req.project);
+  if(GITHUB_OPERATIONS.includes(req.operation)) return validateGithubRequest(req);
+  if(Object.hasOwn(req,"repositoryGrant"))fail();
   if(req.actor.kind==="bot") validateGrant(req.grant);
   else if(Object.hasOwn(req,"grant")) fail();
   const operation=req.operation;
@@ -128,6 +132,7 @@ export function validateRequest(req) {
 }
 export function authorizeRequest(req) {
   validateRequest(req);
+  if(GITHUB_OPERATIONS.includes(req.operation))return authorizeGithubRequest(req);
   if(req.actor.kind==="user") {
     if(req.actor.role!=="Admin" || req.operation==="use") fail("denied");
     return req;
@@ -142,6 +147,7 @@ export function authorizeRequest(req) {
   fail("denied");
 }
 export function validateResult(req,value) {
+  if(GITHUB_OPERATIONS.includes(req.operation))return validateGithubResult(req,value);
   if(req.operation==="provision") {
     exact(value,["ok"]); if(value.ok!==true) fail("unavailable");
   } else if(req.operation==="metadata"||req.operation==="put"||req.operation==="soft_delete"){

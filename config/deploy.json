@@ -23,6 +23,7 @@
   "vaultBridge": {
     "queueUrl": "https://sqs.us-east-2.amazonaws.com/264702148921/dnt-app-vault-requests",
     "tableName": "dnt-data-vault-responses",
+    "githubRepositoryAuthorization": true,
     "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA6iVTe9aNBq8KJ9LMn8Xr\nvNt9kH147CAOfv8qla/bmgL4x/9vGjetZTyO8xyTIs58kDmZygqI2vP2dMav/ekD\nQ+FoQqckwHqeGhVH7lPpG+dZDWd2XuOWaENPB6TsxxbpdaJ2W/5yyCls1Xya7t3D\nFbMiiaulvbsCf2EKCj1l0umj8EqN1jBlzkCgDpu1tyDjhI51Mgsazl6CQFurumoe\nfvxOEf4F1FZs1fIQEU4vhZi/pmgYyd3q/13UhrkiP28qSsRhhaNV+/m2TOkLn4LR\ngol+a69AvMhmKdOb3rqLS4G4z6HwAgIebj+fpOrhF2lP6MT2j23ZDnJyI8eMvbcU\nULymFp3DTTgFAbBq8V8oZCqEOQ6va7pwdtJQD6k2G2VUvcx6OXKzPrhmg5Ci2ns2\nM1+7tuDmsmNy8/hFWpi+x0aGzvrpcl46BTZwE2jwmkixgNUbxwgTOAuTnCxnDUmu\nQ5n2jNoJnf6zPQgyhD9NImGg18ZONCswz5HJ43SyOzmJAgMBAAE=\n-----END PUBLIC KEY-----\n"
   }
 }
