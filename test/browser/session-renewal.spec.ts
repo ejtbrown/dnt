@@ -82,7 +82,7 @@ test("silent top-level renewal restores drafts and view without replay or redire
       await r.fulfill({
         status: 302,
         headers: {
-          location: `http://127.0.0.1:5173/auth/callback?state=${state}&${query}`,
+          location: `${new URL(r.request().url()).searchParams.get("redirect_uri")}?state=${state}&${query}`,
           "cross-origin-opener-policy": "same-origin",
         },
       });

@@ -150,10 +150,14 @@ test("all work and document links survive reload, select their project and retai
   page.on("framenavigated", (frame) => {
     if (frame === page.mainFrame()) navigations++;
   });
-  await page.getByRole("link", { name: "Related task", exact: true }).click();
-  await expect(page).toHaveURL("/t/BB-3");
-  await expect(page.getByRole("dialog")).toBeVisible();
-  expect(navigations).toBe(1); // History API navigation only; no document reload.
+  const related = page.getByRole("link", { name: "Related task", exact: true });
+  await expect(related).toHaveAttribute("target", "_blank");
+  const newTab = page.waitForEvent("popup");
+  await related.click();
+  const opened = await newTab;
+  await expect(opened).toHaveURL("/t/BB-3");
+  await opened.close();
+  expect(navigations).toBe(0); // Original document stays open and does not reload.
   expect(errors).toEqual([]);
 });
 
@@ -215,7 +219,7 @@ test("Public is opt-in, anonymous readers see one formatted page, and cancellati
     return r.fulfill({
       status: 302,
       headers: {
-        location: `http://127.0.0.1:5173/auth/callback?error=login_required&state=${state}`,
+        location: `${new URL(r.request().url()).searchParams.get("redirect_uri")}?error=login_required&state=${state}`,
       },
     });
   });
@@ -292,7 +296,7 @@ test("sign-in returns to private work/document links and same-site navigation ke
           return r.fulfill({
             status: 302,
             headers: {
-              location: `http://127.0.0.1:5173/auth/callback?error=login_required&state=${state}`,
+              location: `${new URL(r.request().url()).searchParams.get("redirect_uri")}?error=login_required&state=${state}`,
             },
           });
         }
@@ -314,10 +318,16 @@ test("sign-in returns to private work/document links and same-site navigation ke
       await expect(
         page.getByRole("heading", { name: f.docs[2].title }),
       ).toBeVisible();
-      await page
-        .getByRole("link", { name: "Related task", exact: true })
-        .click();
-      await expect(page.getByRole("dialog")).toBeVisible();
+      const related = page.getByRole("link", {
+        name: "Related task",
+        exact: true,
+      });
+      await expect(related).toHaveAttribute("target", "_blank");
+      const opened = page.waitForEvent("popup");
+      await related.click();
+      const tab = await opened;
+      await expect(tab).toHaveURL("/t/BB-3");
+      await tab.close();
       await expect(page.getByRole("button", { name: /^Sign in/ })).toHaveCount(
         0,
       );

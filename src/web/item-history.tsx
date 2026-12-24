@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { attributionLabel, type WorkItem } from "../shared/model.js";
 import { all } from "./api.js";
 import { Content } from "./markdown.js";
-import { itemLink } from "../shared/links.js";
+import { TicketLink } from "./ticket-link.js";
 export function ItemHistory({ item }: { item: WorkItem }) {
   const [show, setShow] = useState(false),
     [revisions, setRevisions] = useState<WorkItem[]>(),
@@ -53,10 +53,18 @@ export function ItemHistory({ item }: { item: WorkItem }) {
                 · {attributionLabel(r.attribution)}
                 {r.state ? ` · ${r.state}` : ""}
               </summary>
-              <h4>{r.title}</h4>
+              <h4>
+                <TicketLink id={r.id}>{r.title}</TicketLink>
+              </h4>
               <dl>
                 <dt>Parent</dt>
-                <dd>{r.parentId ?? "None"}</dd>
+                <dd>
+                  {r.parentId ? (
+                    <TicketLink id={r.parentId}>{r.parentId}</TicketLink>
+                  ) : (
+                    "None"
+                  )}
+                </dd>
                 <dt>Labels</dt>
                 <dd>{r.labels?.join(", ") || "None"}</dd>
                 <dt>Assignee</dt>
@@ -69,13 +77,9 @@ export function ItemHistory({ item }: { item: WorkItem }) {
                     <dd>
                       {r.dependencies?.length
                         ? r.dependencies.map((id) => (
-                            <a
-                              className="history-link"
-                              key={id}
-                              href={itemLink(id)}
-                            >
+                            <TicketLink key={id} id={id}>
                               {id}
-                            </a>
+                            </TicketLink>
                           ))
                         : "None"}
                     </dd>
@@ -83,13 +87,9 @@ export function ItemHistory({ item }: { item: WorkItem }) {
                     <dd>
                       {r.relatedTasks?.length
                         ? r.relatedTasks.map((id) => (
-                            <a
-                              className="history-link"
-                              key={id}
-                              href={itemLink(id)}
-                            >
+                            <TicketLink key={id} id={id}>
                               {id}
-                            </a>
+                            </TicketLink>
                           ))
                         : "None"}
                     </dd>

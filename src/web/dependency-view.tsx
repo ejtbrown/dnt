@@ -1,7 +1,7 @@
 import { useId, useMemo, useState } from "react";
-import { AlertCircle, ArrowUpRight, GitFork, List } from "lucide-react";
+import { AlertCircle, GitFork, List } from "lucide-react";
 import type { WorkItem } from "../shared/model.js";
-import { itemLink } from "../shared/links.js";
+import { TicketLink } from "./ticket-link.js";
 import { EmptyState } from "./empty-state.js";
 import {
   buildDependencyGraph,
@@ -251,9 +251,8 @@ export function DependencyView({ items }: { items: WorkItem[] }) {
                     const { item, tone, cycle, externalDependencies } = node;
                     const { x, y } = positions.get(item.id)!;
                     return (
-                      <a
+                      <div
                         key={item.id}
-                        href={itemLink(item.id)}
                         className={`dependency-node dependency-tone-${tone}`}
                         style={{
                           left: x,
@@ -265,13 +264,12 @@ export function DependencyView({ items }: { items: WorkItem[] }) {
                         <span className="dependency-node-header">
                           <code>{item.id}</code>
                           <span>{item.kind}</span>
-                          <ArrowUpRight size={14} aria-hidden="true" />
                         </span>
                         <strong
                           className="dependency-node-title"
                           title={item.title}
                         >
-                          {item.title}
+                          <TicketLink id={item.id}>{item.title}</TicketLink>
                         </strong>
                         <span className="dependency-node-state">
                           {stateLabel(node)}
@@ -284,7 +282,7 @@ export function DependencyView({ items }: { items: WorkItem[] }) {
                               `${externalDependencies} external / unavailable`}
                           </span>
                         )}
-                      </a>
+                      </div>
                     );
                   })}
                 </div>
@@ -300,14 +298,12 @@ export function DependencyView({ items }: { items: WorkItem[] }) {
                 const parents = prerequisites.get(item.id);
                 return (
                   <li key={item.id} className={`dependency-tone-${tone}`}>
-                    <a
-                      href={itemLink(item.id)}
-                      className="dependency-list-title"
-                    >
+                    <div className="dependency-list-title">
                       <code>{item.id}</code>
-                      <strong>{item.title}</strong>
-                      <ArrowUpRight size={15} aria-hidden="true" />
-                    </a>
+                      <strong>
+                        <TicketLink id={item.id}>{item.title}</TicketLink>
+                      </strong>
+                    </div>
                     <div className="dependency-list-meta">
                       <span>{item.kind}</span>
                       <span className="dependency-node-state">
@@ -319,9 +315,9 @@ export function DependencyView({ items }: { items: WorkItem[] }) {
                       {parents?.length ? (
                         <span>
                           {parents.map((id) => (
-                            <a key={id} href={itemLink(id)}>
+                            <TicketLink key={id} id={id}>
                               {id}
-                            </a>
+                            </TicketLink>
                           ))}
                         </span>
                       ) : (

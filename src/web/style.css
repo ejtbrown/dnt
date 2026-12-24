@@ -2921,3 +2921,154 @@ dialog.work-item-dialog .dialog-title {
   color: inherit;
   background: var(--sidebar-control);
 }
+
+/* Ticket title links are independent from expansion, in-tab editing and dragging. */
+.ticket-link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: baseline;
+}
+.ticket-link > a {
+  color: inherit;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 2px;
+}
+.ticket-link > a:hover {
+  text-decoration-color: currentColor;
+}
+.ticket-link .ticket-copy,
+.ticket-open {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 23px;
+  min-height: 23px;
+  width: 23px;
+  height: 23px;
+  padding: 2px;
+  color: var(--muted);
+  vertical-align: middle;
+}
+.ticket-link .ticket-copy:hover,
+.ticket-open:hover {
+  color: var(--green);
+}
+.ticket-copy-error {
+  color: var(--danger);
+  font-size: 11px;
+  font-weight: normal;
+}
+.board-group {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--inset);
+}
+.board-epic {
+  background: var(--surface-soft);
+}
+.board-group-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 5px;
+}
+.board-group-toggle {
+  flex: none;
+  width: 22px;
+  min-width: 22px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  color: var(--green);
+}
+.board-group-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.board-group-identity {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.board-group-identity small {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.25;
+}
+.board-group-identity strong {
+  color: var(--heading);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.board-group-children:not([hidden]) {
+  display: grid;
+  gap: 6px;
+  padding: 4px;
+  border-top: 1px solid var(--line);
+}
+.board-epic .board-group-children:not([hidden]) {
+  padding: 3px;
+}
+.board-group .task-card {
+  padding: 8px;
+  gap: 5px;
+}
+.planning-group-header {
+  grid-template-columns: 36px minmax(0, 1fr) auto 40px;
+}
+.planning-toggle {
+  padding: 5px;
+  justify-content: center;
+  align-items: center;
+}
+.hierarchy-task {
+  grid-template-columns: minmax(0, 1fr) auto 24px;
+}
+.selected-parent-link {
+  color: var(--heading);
+  font-size: 12px;
+}
+@media (max-width: 720px) {
+  .planning-group-header {
+    grid-template-columns: 36px minmax(0, 1fr) 44px;
+  }
+  .planning-toggle {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .planning-group-header > .planning-identity {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .planning-open {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .planning-group-meta {
+    grid-column: 2 / -1;
+    padding-inline-start: 0;
+  }
+  .board-group-header {
+    padding: 7px;
+  }
+  .board-group .task-card {
+    padding: 10px;
+  }
+}
+
+/* Keep the nested cards legible on a desktop with the navigation panel open. */
+@media (min-width: 1191px) and (max-width: 1550px) {
+  .board {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.readonly-ticket-references { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; padding: 12px 0; font-size: 13px; }
+.readonly-ticket-references p { margin: 0; }

@@ -9,12 +9,13 @@ import {
 import { useDraftState, hasRestoredDrafts } from "./session-drafts.js";
 import { DependencyView } from "./dependency-view.js";
 import {
-  LabelChips,
   LabelEditor,
   projectLabels,
   withPendingLabel,
 } from "./item-labels.js";
 import { PlanningHierarchy } from "./planning.js";
+import { BoardHierarchy } from "./board-hierarchy.js";
+import { TicketLink } from "./ticket-link.js";
 import { EmptyState } from "./empty-state.js";
 import { Dialog } from "./dialog.js";
 import { ProjectPicker, type ProjectSignals } from "./project-picker.js";
@@ -48,12 +49,10 @@ import {
   CircleDashed,
   CircleDot,
   CircleX,
-  CalendarDays,
   ClipboardCheck,
   Pencil,
   Menu,
   UserRound,
-  Layers,
   AlertCircle,
   Code2,
   GitBranch,
@@ -103,11 +102,6 @@ const shortDate = (date: string) =>
     month: "short",
     day: "numeric",
   });
-const calendarDate = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-  timeZone: "UTC",
-});
 const stateIcons = {
   Concept: CircleDashed,
   Implement: CircleDot,
@@ -166,7 +160,9 @@ function ProjectSessionLock({ sessionLock }: { sessionLock: string | null }) {
           "Unlocked"
         )}
       </div>
-      <span aria-live="polite" aria-atomic="true">{feedback}</span>
+      <span aria-live="polite" aria-atomic="true">
+        {feedback}
+      </span>
     </section>
   );
 }
@@ -679,7 +675,19 @@ function App({
       : item.labels?.some((label) => label.toLowerCase() === exactLabel),
   );
   const labelOptions = React.useMemo(() => projectLabels(items), [items]);
-  const tasks = filtered.filter((i) => i.kind === "Task");
+  const matchedIds = new Set(filtered.map((item) => item.id));
+  const itemsById = new Map(items.map((item) => [item.id, item]));
+  const tasks = items.filter((item) => {
+    if (item.kind !== "Task") return false;
+    if (exactLabel !== undefined) return matchedIds.has(item.id);
+    const epic = item.parentId ? itemsById.get(item.parentId) : undefined;
+    return (
+      matchedIds.has(item.id) ||
+      (!!epic &&
+        (matchedIds.has(epic.id) ||
+          (!!epic.parentId && matchedIds.has(epic.parentId))))
+    );
+  });
   const matchCount = tab === "Board" ? tasks.length : filtered.length;
   const projectTasks = items.filter((i) => i.kind === "Task");
   const done = projectTasks.filter((i) => i.state === "Done").length;
@@ -1254,6 +1262,7 @@ function App({
                               if (
                                 canWrite &&
                                 item &&
+                                item.kind === "Task" &&
                                 item.state !== state &&
                                 !busy
                               )
@@ -1273,66 +1282,13 @@ function App({
                               </span>
                             </div>
                             <div className="cards">
-                              {columnTasks.map((item) => (
-                                <button
-                                  key={item.id}
-                                  className="task-card"
-                                  draggable={canWrite && !busy}
-                                  onDragStart={(e) => {
-                                    e.dataTransfer.effectAllowed = "move";
-                                    e.dataTransfer.setData(
-                                      "text/plain",
-                                      item.id,
-                                    );
-                                  }}
-                                  onClick={() => {
-                                    navigate(itemLink(item.id));
-                                  }}
-                                >
-                                  <div className="card-top">
-                                    <span>{item.id}</span>
-                                    <ArrowUpRight
-                                      size={14}
-                                      aria-hidden="true"
-                                    />
-                                  </div>
-                                  <h3>{item.title}</h3>
-                                  <LabelChips labels={item.labels} />
-                                  <div className="card-parent">
-                                    <Layers size={13} aria-hidden="true" />
-                                    <span>
-                                      {items.find((i) => i.id === item.parentId)
-                                        ?.title ?? item.parentId}
-                                    </span>
-                                  </div>
-                                  <div className="card-footer">
-                                    {item.dueDate && (
-                                      <span>
-                                        <CalendarDays
-                                          size={13}
-                                          aria-hidden="true"
-                                        />
-                                        <time
-                                          dateTime={item.dueDate}
-                                          title={item.dueDate}
-                                        >
-                                          Due{" "}
-                                          {calendarDate.format(
-                                            new Date(item.dueDate),
-                                          )}
-                                        </time>
-                                      </span>
-                                    )}
-                                    <span>
-                                      <UserRound size={13} aria-hidden="true" />
-                                      {item.assigneeName ??
-                                        (item.assignee
-                                          ? "Assigned"
-                                          : "Unassigned")}
-                                    </span>
-                                  </div>
-                                </button>
-                              ))}
+                              <BoardHierarchy
+                                items={items}
+                                tasks={columnTasks}
+                                query={query}
+                                canDrag={canWrite && !busy}
+                                openItem={(item) => navigate(itemLink(item.id))}
+                              />
                               {!columnTasks.length && (
                                 <div className="column-empty">
                                   {query ? "No matches" : "No tasks"}
@@ -1890,6 +1846,7 @@ function App({
       {modal && (
         <Dialog
           actionsRef={modal === "item" ? setItemHeader : undefined}
+          ticketId={modal === "item" ? editItem?.id : undefined}
           itemLabel={
             modal === "item" && editItem
               ? `${editItem.kind} · ${editItem.id}`
@@ -1954,10 +1911,8 @@ function App({
                   <a
                     className="direct-link"
                     href={itemLink(editItem.id)}
-                    onClick={(e) => {
-                      if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey)
-                        e.preventDefault();
-                    }}
+                    target="_blank"
+                    rel="noopener noreferrer"
                   >
                     <LinkIcon size={15} /> Direct link
                   </a>
@@ -2406,6 +2361,17 @@ function ItemForm({
                   </option>
                 ))}
               </select>
+              {!readOnly &&
+                (() => {
+                  const selected = parents.find(
+                    (p) => p.id === (parentId || parents[0]?.id),
+                  );
+                  return selected ? (
+                    <span className="selected-parent-link">
+                      <TicketLink id={selected.id}>{selected.title}</TicketLink>
+                    </span>
+                  ) : null;
+                })()}
               {!parents.length && (
                 <small>
                   Create a{" "}
@@ -2471,21 +2437,22 @@ function ItemForm({
                   </option>
                 ))}
             </datalist>
-            {[...taskIds(dependencies), ...taskIds(relatedTasks)].length >
-              0 && (
-              <p className="task-links">
-                {[
-                  ...new Set([
-                    ...taskIds(dependencies),
-                    ...taskIds(relatedTasks),
-                  ]),
-                ].map((id) => (
-                  <a key={id} href={itemLink(id)}>
-                    {id}
-                  </a>
-                ))}
-              </p>
-            )}
+            {!readOnly &&
+              [...taskIds(dependencies), ...taskIds(relatedTasks)].length >
+                0 && (
+                <p className="task-links">
+                  {[
+                    ...new Set([
+                      ...taskIds(dependencies),
+                      ...taskIds(relatedTasks),
+                    ]),
+                  ].map((id) => (
+                    <TicketLink key={id} id={id}>
+                      {id}
+                    </TicketLink>
+                  ))}
+                </p>
+              )}
           </section>
         </div>
         {(!initial || !header) && (
@@ -2502,6 +2469,32 @@ function ItemForm({
           </div>
         )}
       </fieldset>
+      {readOnly && (
+        <section
+          className="readonly-ticket-references"
+          aria-label="Ticket references"
+        >
+          {kind !== "Initiative" &&
+            (() => {
+              const parent = parents.find(
+                (p) => p.id === (parentId || parents[0]?.id),
+              );
+              return parent ? (
+                <p>
+                  {kind === "Task" ? "Epic" : "Initiative"}:{" "}
+                  <TicketLink id={parent.id}>{parent.title}</TicketLink>
+                </p>
+              ) : null;
+            })()}
+          {[
+            ...new Set([...taskIds(dependencies), ...taskIds(relatedTasks)]),
+          ].map((id) => (
+            <TicketLink key={id} id={id}>
+              {id}
+            </TicketLink>
+          ))}
+        </section>
+      )}
     </form>
   );
 }
@@ -2786,7 +2779,14 @@ function ProjectActivity({ project }: { project: string }) {
                 </div>
                 <p className="activity-subject">
                   {typeof subject === "string" && subject ? (
-                    <strong>{subject}</strong>
+                    <strong>
+                      {event.action.startsWith("item.") &&
+                      parseDirectLink(itemLink(event.target)) ? (
+                        <TicketLink id={event.target}>{subject}</TicketLink>
+                      ) : (
+                        subject
+                      )}
+                    </strong>
                   ) : (
                     <code>{event.target}</code>
                   )}
