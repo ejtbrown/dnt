@@ -42,7 +42,23 @@ test("project human administrator registers, stores, and explicitly reveals synt
     .getByRole("button", { name: /^Board(?: [0-9]+)?$/ })
     .click();
   await page.getByRole("button", { name: "Secrets", exact: true }).click();
+  await expect(page.getByText(marker, { exact: true })).toHaveCount(0);
+  const remove = page.getByRole("button", {
+    name: "Delete stored value for Fixture",
+  });
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await remove.click();
   await page.getByRole("button", { name: "Fixture", exact: true }).click();
   await expect(page.getByText("Vault version 1")).toBeVisible();
-  await expect(page.getByText(marker, { exact: true })).toHaveCount(0);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page
+    .getByRole("button", { name: "Delete stored value", exact: true })
+    .click();
+  await expect(page.getByText("Vault version 1 (soft-deleted)")).toBeVisible();
+  await expect(remove).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Reveal values" })).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: "Fixture", exact: true }).click();
+  await expect(page.getByText("Vault version 1 (soft-deleted)")).toBeVisible();
 });

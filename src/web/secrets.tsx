@@ -22,6 +22,7 @@ export function ProjectSecrets({ project }: { project: string }) {
   const [synthetic, setSynthetic] = useState(false);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [create, setCreate] = useState(false);
   const [name, setName] = useState("");
@@ -64,6 +65,7 @@ export function ProjectSecrets({ project }: { project: string }) {
   async function run(work: () => Promise<void>) {
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       await work();
     } catch (e) {
@@ -71,6 +73,31 @@ export function ProjectSecrets({ project }: { project: string }) {
     } finally {
       setBusy(false);
     }
+  }
+  async function deleteValue(row: SecretCatalog) {
+    const path = `${base}/${row.id}`;
+    const current =
+      detail?.id === row.id ? detail : await api<SecretDetail>(path);
+    if (current.vault.version === 0 || current.vault.deleted) {
+      setNotice(`“${row.name}” has no current stored value.`);
+      return;
+    }
+    if (
+      !window.confirm(
+        `Delete all stored fields in “${row.name}” (Vault version ${current.vault.version})? The secret will stay in the catalog.`,
+      )
+    )
+      return;
+    const vault = await api<SecretVaultMetadata>(
+      `${path}/value`,
+      "DELETE",
+      undefined,
+      current.vault.version,
+    );
+    setDetail((selected) =>
+      selected?.id === row.id ? { ...selected, vault } : selected,
+    );
+    setNotice(`Deleted Vault version ${vault.version} of “${row.name}”.`);
   }
   async function select(id: string) {
     // Unmount the old detail before loading a different record, clearing values.
@@ -98,6 +125,7 @@ export function ProjectSecrets({ project }: { project: string }) {
           {error}
         </p>
       )}
+      {notice && <p role="status">{notice}</p>}
       {!ready && (
         <button className="secondary" disabled={busy} onClick={() => run(load)}>
           Retry connection
@@ -201,6 +229,19 @@ export function ProjectSecrets({ project }: { project: string }) {
                   >
                     <KeyRound size={15} /> {row.name}
                   </button>
+                  <button
+                    className="secondary danger"
+                    type="button"
+                    disabled={
+                      busy ||
+                      (detail?.id === row.id &&
+                        (!detail.vault.version || detail.vault.deleted))
+                    }
+                    aria-label={`Delete stored value for ${row.name}`}
+                    onClick={() => run(() => deleteValue(row))}
+                  >
+                    <Trash2 size={15} /> Delete value
+                  </button>
                 </li>
               ))}
             </ul>
@@ -209,12 +250,13 @@ export function ProjectSecrets({ project }: { project: string }) {
           )}
           {detail && (
             <SecretEditor
-              key={detail.id}
+              key={`${detail.id}/${detail.vault.deleted}`}
               base={base}
               detail={detail}
               bots={bots}
               busy={busy}
               run={run}
+              onDelete={() => run(() => deleteValue(detail))}
               updated={(next) => {
                 setDetail(next);
                 setRows((previous) =>
@@ -236,6 +278,7 @@ function SecretEditor({
   busy,
   run,
   updated,
+  onDelete,
 }: {
   base: string;
   detail: SecretDetail;
@@ -243,6 +286,7 @@ function SecretEditor({
   busy: boolean;
   run: (work: () => Promise<void>) => Promise<void>;
   updated: (detail: SecretDetail) => void;
+  onDelete: () => void;
 }) {
   const path = `${base}/${detail.id}`;
   const [fields, setFields] = useState([emptyField()]);
@@ -294,14 +338,24 @@ function SecretEditor({
           ? `version ${detail.vault.version}${detail.vault.deleted ? " (soft-deleted)" : ""}`
           : "no value stored"}
       </p>
-      <button
-        type="button"
-        className="secondary"
-        disabled={busy}
-        onClick={() => run(refresh)}
-      >
-        Refresh metadata
-      </button>
+      <div className="secret-actions">
+        <button
+          type="button"
+          className="secondary"
+          disabled={busy}
+          onClick={() => run(refresh)}
+        >
+          Refresh metadata
+        </button>
+        <button
+          type="button"
+          className="secondary danger"
+          disabled={busy || !detail.vault.version || detail.vault.deleted}
+          onClick={onDelete}
+        >
+          <Trash2 size={15} /> Delete stored value
+        </button>
+      </div>
       <form
         className="secret-form"
         autoComplete="off"
@@ -480,31 +534,6 @@ function SecretEditor({
                 <Eye size={16} /> Reveal values
               </button>
             )}
-            <button
-              type="button"
-              className="danger secondary"
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  if (
-                    !window.confirm(
-                      `Soft-delete Vault version ${detail.vault.version}? A concurrently written newer version is not affected.`,
-                    )
-                  )
-                    return;
-                  clearReveal();
-                  await api<SecretVaultMetadata>(
-                    `${path}/value`,
-                    "DELETE",
-                    undefined,
-                    detail.vault.version,
-                  );
-                  await refresh();
-                })
-              }
-            >
-              Soft-delete current value
-            </button>
           </div>
           {revealed && (
             <dl

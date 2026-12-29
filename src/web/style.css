@@ -3084,6 +3084,7 @@ dialog.work-item-dialog .dialog-title {
 .secret-form fieldset { display:grid; gap:8px; border:1px solid var(--line); border-radius:8px; }
 .secret-form ul,.secret-catalog { list-style:none; padding:0; margin:0; }
 .secret-form li { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:5px; overflow-wrap:anywhere; }
+.secret-catalog > li { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
 .secret-catalog button[aria-current=true] { outline:2px solid currentColor; }
 .secret-reveal { max-width:100%; overflow-wrap:anywhere; }
 .secret-reveal dd { margin:0 0 8px; white-space:pre-wrap; }

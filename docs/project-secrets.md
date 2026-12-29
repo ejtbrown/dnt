@@ -10,6 +10,8 @@ Project Secrets is an administrator-only web workspace for managing a project’
 - Names, descriptions and field names are not secret metadata. For credential material use value fields only. The interface does not automatically fetch values and the explicit reveal is cleared on hide, navigation or after 30 seconds. Values are never session drafts.
 - Secret-specific audit rows record the principal, action, record UUID, target bot when applicable, and time, not credential values, request payloads, or results. These operations bypass generic mutation idempotency hashes, snapshots and change feed.
 
+Select **Delete value** next to a secret in the catalog, or **Delete stored value** at the top of its editor. The confirmation identifies the secret and Vault version. Deleting the stored version keeps the catalog entry available for a replacement value.
+
 ## Interface
 
 Relative to `/api/v1/projects/{project}/secrets` (human administrator), or `/agent/v1/projects/{project}/secrets` (registered bot using corresponding IAM identity):
