@@ -9,6 +9,7 @@ import type { SecretVaultMetadata } from "../shared/secrets.js";
  * implicitly in production. Reset on process restart. Use synthetic values ONLY. */
 export class SyntheticVault implements VaultBridge {
   readonly synthetic = true;
+  private retired = new Set<string>();
   private projects = new Set<string>();
   private publications = new Map<
     string,
@@ -38,6 +39,14 @@ export class SyntheticVault implements VaultBridge {
     const record = this.records.get(key);
     const metadata = record?.metadata ?? { version: 0, deleted: false };
     switch (operation) {
+      case "hard_delete_ready":
+        if (!user) throw new VaultBridgeError("denied");
+        return { ok: true };
+      case "hard_delete":
+        if (!user) throw new VaultBridgeError("denied");
+        this.retired.add(key);
+        this.records.delete(key);
+        return { ok: true };
       case "metadata":
         if (
           !user &&
@@ -47,7 +56,7 @@ export class SyntheticVault implements VaultBridge {
         return structuredClone(metadata);
       case "put":
         if (!user && !grant?.write) throw new VaultBridgeError("denied");
-        if (metadata.version !== input.expectedVersion)
+        if (this.retired.has(key) || metadata.version !== input.expectedVersion)
           throw new VaultBridgeError("conflict");
         const next = { version: metadata.version + 1, deleted: false };
         this.records.set(key, {

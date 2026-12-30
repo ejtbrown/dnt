@@ -715,3 +715,65 @@ test("Instagram publish responses reject wrong continuation IDs and ambiguous op
   assert.match(uncertain.body.error, /publication ID [0-9a-f-]{36}/);
   assert.equal(count, 3);
 });
+
+test("permanent deletion is admin-only, fences writes after an uncertain purge, and retires the UUID", async () => {
+  const vault = new SyntheticVault();
+  let interrupt = true;
+  const bridge: VaultBridge = {
+    async request(input) {
+      const result = await vault.request(input);
+      if (input.operation === "hard_delete" && interrupt) {
+        interrupt = false;
+        throw new VaultBridgeError("indeterminate");
+      }
+      return result;
+    },
+  };
+  const { call, path, id, principal, bot } = await setup(bridge);
+  const collection = "/projects/WORK/secrets";
+  const entry = { id, name: "Disposable" };
+  assert.equal((await call("POST", collection, entry)).status, 201);
+  assert.equal(
+    (await call("PUT", path + "/value", { fields: { token: marker } }, 0))
+      .status,
+    200,
+  );
+  assert.equal(
+    (
+      await call(
+        "PUT",
+        path + "/grants/" + bot.id,
+        { ...noSecretGrant(), write: true },
+        1,
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await call("DELETE", path, undefined, 2, principal)).status,
+    403,
+  );
+  assert.equal(
+    (await call("DELETE", path, undefined, 2, maintainer)).status,
+    403,
+  );
+  assert.equal((await call("DELETE", path)).status, 428);
+  assert.equal((await call("DELETE", path, undefined, 1)).status, 412);
+  assert.equal((await call("DELETE", path, undefined, 2)).status, 503);
+  assert.equal(
+    (
+      await call(
+        "PUT",
+        path + "/value",
+        { fields: { token: marker } },
+        0,
+        principal,
+      )
+    ).status,
+    409,
+  );
+  assert.equal((await call("DELETE", path, undefined, 3)).status, 200);
+  assert.equal((await call("GET", path)).status, 404);
+  assert.equal((await call("POST", collection, entry)).status, 409);
+  assert.equal((await call("POST", path + "/value/reveal", {})).status, 404);
+});

@@ -60,6 +60,7 @@ export interface SecretCatalog {
   createdAt: string;
   updatedAt: string;
   grants: SecretGrantView[];
+  deletionPending?: boolean;
 }
 export interface SecretBot {
   id: string;
