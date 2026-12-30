@@ -14,7 +14,10 @@ interface BaseRequest {
 }
 export type VaultOperation =
   | { operation: "provision" }
-  | { operation: "metadata" | "get"; secretId: string }
+  | {
+      operation: "metadata" | "get" | "hard_delete_ready" | "hard_delete";
+      secretId: string;
+    }
   | {
       operation: "put";
       secretId: string;

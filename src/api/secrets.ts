@@ -308,6 +308,8 @@ export class ProjectSecrets {
           throw new SecretError(409, "Secret identifier already exists");
         return safe(await this.present(existing.value), 200, existing.version);
       }
+      if (await this.db.get(project.pk, `SECRET_ID#${input.id}`))
+        throw new SecretError(409, "Secret identifier has been retired");
       // No write of the credential yet. A separate CAS operation can be
       // safely retried after a metadata-only creation or mount failure.
       wire(
@@ -329,6 +331,15 @@ export class ProjectSecrets {
             row: { pk: project.pk, sk, version: value.version, value },
             expected: null,
           },
+          {
+            row: {
+              pk: project.pk,
+              sk: `SECRET_ID#${input.id}`,
+              version: 1,
+              value: {},
+            },
+            expected: null,
+          },
           audit("catalog.created", value.id),
         ],
         checks,
@@ -340,6 +351,86 @@ export class ProjectSecrets {
     const secret = await this.db.get<Catalog>(project.pk, catalogKey(id));
     if (!secret || secret.value.project !== slug)
       throw new SecretError(404, "Secret not found");
+    const hardDelete = !action && !botId && req.method === "DELETE";
+    const checkDeletion =
+      action === "deletion-options" && !botId && req.method === "GET";
+    if (
+      secret.value.deletionPending &&
+      !(
+        humanAdmin &&
+        (hardDelete || checkDeletion || (!action && req.method === "GET"))
+      )
+    )
+      throw new SecretError(409, "Permanent deletion is pending");
+    if (hardDelete || checkDeletion) {
+      requireAdmin();
+      const ok = z.strictObject({ ok: z.literal(true) });
+      if (checkDeletion) {
+        wire(
+          ok,
+          await request({ operation: "hard_delete_ready", secretId: id }, [
+            check(secret),
+          ]),
+        );
+        return safe({ hardDelete: true });
+      }
+      if (expected(req, 1) !== secret.version)
+        throw new SecretError(
+          412,
+          "Catalog version changed. Reopen the dialog.",
+        );
+      let pending = secret;
+      if (!secret.value.deletionPending) {
+        wire(
+          ok,
+          await request({ operation: "hard_delete_ready", secretId: id }, [
+            check(secret),
+          ]),
+        );
+        const version = secret.version + 1;
+        pending = {
+          ...secret,
+          version,
+          value: { ...secret.value, version, deletionPending: true },
+        };
+        await this.db.commit(
+          [
+            { row: pending, expected: secret.version },
+            audit("catalog.deletion_started", id),
+          ],
+          checks,
+        );
+      }
+      // Keep the catalog locked until the worker acknowledges the idempotent purge.
+      wire(
+        ok,
+        await request({ operation: "hard_delete", secretId: id }, [
+          check(pending),
+        ]),
+      );
+      const identity = await this.db.get(project.pk, `SECRET_ID#${id}`);
+      await this.db.commit(
+        [
+          { row: pending, expected: pending.version, remove: true },
+          ...(!identity
+            ? [
+                {
+                  row: {
+                    pk: project.pk,
+                    sk: `SECRET_ID#${id}`,
+                    version: 1,
+                    value: {},
+                  },
+                  expected: null,
+                },
+              ]
+            : []),
+          audit("catalog.deleted", id),
+        ],
+        checks,
+      );
+      return safe({ ok: true });
+    }
     const grant = bot
       ? secret.value.grants.find(
           (g) =>

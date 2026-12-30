@@ -46,19 +46,37 @@ test("project human administrator registers, stores, and explicitly reveals synt
   const remove = page.getByRole("button", {
     name: "Delete stored value for Fixture",
   });
-  page.once("dialog", (dialog) => dialog.dismiss());
+  const dialog = page.getByRole("dialog", { name: "Delete “Fixture”?" });
   await remove.click();
+  await expect(
+    dialog.getByRole("radio", { name: "Soft delete current version" }),
+  ).toBeChecked();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("button", { name: "Fixture", exact: true }).click();
   await expect(page.getByText("Vault version 1")).toBeVisible();
-  page.once("dialog", (dialog) => dialog.accept());
   await page
     .getByRole("button", { name: "Delete stored value", exact: true })
     .click();
+  await dialog.getByRole("button", { name: "Delete current version" }).click();
   await expect(page.getByText("Vault version 1 (soft-deleted)")).toBeVisible();
-  await expect(remove).toBeDisabled();
   await expect(page.getByRole("button", { name: "Reveal values" })).toHaveCount(
     0,
   );
-  await page.getByRole("button", { name: "Fixture", exact: true }).click();
-  await expect(page.getByText("Vault version 1 (soft-deleted)")).toBeVisible();
+  await remove.click();
+  await expect(
+    dialog.getByRole("radio", { name: "Soft delete current version" }),
+  ).toBeDisabled();
+  await expect(
+    dialog.getByRole("button", { name: "Confirm deletion" }),
+  ).toBeDisabled();
+  await dialog
+    .getByRole("radio", { name: "Hard delete entire secret" })
+    .check();
+  await dialog
+    .getByRole("button", { name: "Permanently delete secret" })
+    .click();
+  await expect(page.getByText("No secrets registered.")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Fixture", exact: true }),
+  ).toHaveCount(0);
 });

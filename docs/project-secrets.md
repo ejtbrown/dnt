@@ -10,7 +10,7 @@ Project Secrets is an administrator-only web workspace for managing a project’
 - Names, descriptions and field names are not secret metadata. For credential material use value fields only. The interface does not automatically fetch values and the explicit reveal is cleared on hide, navigation or after 30 seconds. Values are never session drafts.
 - Secret-specific audit rows record the principal, action, record UUID, target bot when applicable, and time, not credential values, request payloads, or results. These operations bypass generic mutation idempotency hashes, snapshots and change feed.
 
-Select **Delete value** next to a secret in the catalog, or **Delete stored value** at the top of its editor. The confirmation identifies the secret and Vault version. Deleting the stored version keeps the catalog entry available for a replacement value.
+Select **Delete value** next to a secret in the catalog, or **Delete stored value** at the top of its editor. The dialog defaults to soft deletion when a current value exists. Soft deletion keeps the catalog, grants, and version history. Explicitly choosing **Hard delete entire secret** removes all KV versions, Vault key metadata, the catalog entry, and its grants. The UUID is retired. Audit records remain. A hard delete that loses its acknowledgement stays pending and can be completed by reopening the dialog.
 
 ## Interface
 
@@ -27,6 +27,8 @@ Relative to `/api/v1/projects/{project}/secrets` (human administrator), or `/age
 | PUT /{id}/grants/{botId} | Replace one grant (human only, catalog If-Match). All false revokes.                                             |
 | PUT /{id}/value          | Store the entire field map. Vault If-Match, 0 for initial value, subsequent current version. Bot requires Write. |
 | POST /{id}/value/reveal  | Explicit raw read. Bot requires Read AND raw/model-readable.                                                     |
+| GET /{id}/deletion-options | Check whether the project worker and Vault policy support permanent deletion (human only). |
+| DELETE /{id} | Permanently remove the entire secret (human only, catalog If-Match). |
 | DELETE /{id}/value       | Soft-delete current value (human only, Vault If-Match).                                                          |
 | POST /{id}/use           | Enrolled bot only, requires Use and allowed typed operation.                                                     |
 
@@ -65,3 +67,13 @@ The broker validates its explicit project, secret, Instagram professional accoun
 Keep the same opaque publication ID; wait at least one minute before repeating an authorized continuation request containing only `{"operation":"instagram.publish","parameters":{"publicationId":"<same UUID v4>"}}`. The worker binds continuation to the original project, secret, bot identity and account, uses CAS to reserve the poll interval, and limits the processing window. A completed result is `{"result":{"mediaId":"<numeric ID>"}}`. Never reconstruct another start request because a publication is pending or its result is uncertain. A definite indeterminate error includes the safe publication ID; stop and reconcile the existing publication with account records before deciding whether any further action is needed. No access token, container ID or provider error is returned to the model. Grant revocation prevents subsequent use/resume. Pending state belongs to broker-only Vault paths, not DNT records.
 
 The actual Meta provider remains disabled by default. Deployment requires the compatible producer schema and worker release together, provisioned provider-specific account/secret and approved static image origin, explicit owner authorization/account enrollment, verified permissions and a controlled synthetic or owner-authorized acceptance test before enabling any live account operation. No real Meta account is enrolled by the application or these tests.
+
+## Deploying permanent deletion
+
+DNT checks the worker and the project token's capability on the selected UUID before offering hard deletion. Soft deletion continues to work with an older worker.
+
+On the Vault host, stage a copy of the installed broker source and its tests. From that copy, run `git apply --check /path/to/infra/vault-worker/hard-delete.patch`, apply the patch, and run `node --test test/*.test.mjs`. Deploy the tested worker through the existing single-consumer service. The patch preserves the worker's installed provider adapters. The worker processes requests serially and records retired UUIDs before a purge so a delayed initial write cannot recreate the secret.
+
+Run `bash infra/vault-worker/enable-hard-delete.sh PROJECT [PROJECT ...]` from an authenticated Vault operator shell for the enrolled projects. Include this step when provisioning new project policies. The script preserves existing policy text and adds metadata deletion for hexadecimal-leading key names. The worker independently restricts the operation to a UUID. Internal marker, GitHub and Instagram keys use reserved underscore prefixes.
+
+Verify with a newly registered disposable entry containing two synthetic versions. Soft-delete the current version and confirm that the entry remains. Reopen the dialog and permanently delete the entry. Confirm the catalog lookup returns 404 and the exact KV metadata path is absent. Use a new UUID for each check.

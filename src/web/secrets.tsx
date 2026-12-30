@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { KeyRound, Plus, Trash2, Eye, EyeOff } from "lucide-react";
+import { Dialog } from "./dialog.js";
 import { api } from "./api.js";
 import {
   allowedSecretOperations,
@@ -28,6 +29,7 @@ export function ProjectSecrets({ project }: { project: string }) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [detail, setDetail] = useState<SecretDetail>();
+  const [deleting, setDeleting] = useState<SecretDetail>();
   const requestGeneration = useRef(0);
   async function load() {
     const generation = ++requestGeneration.current;
@@ -75,29 +77,29 @@ export function ProjectSecrets({ project }: { project: string }) {
     }
   }
   async function deleteValue(row: SecretCatalog) {
-    const path = `${base}/${row.id}`;
-    const current =
-      detail?.id === row.id ? detail : await api<SecretDetail>(path);
-    if (current.vault.version === 0 || current.vault.deleted) {
-      setNotice(`“${row.name}” has no current stored value.`);
-      return;
+    setDeleting(await api<SecretDetail>(`${base}/${row.id}`));
+  }
+  async function confirmDelete(current: SecretDetail, hard: boolean) {
+    const path = `${base}/${current.id}`;
+    if (hard) {
+      await api(path, "DELETE", undefined, current.version);
+      setRows((items) => items.filter((item) => item.id !== current.id));
+      setDetail((selected) =>
+        selected?.id === current.id ? undefined : selected,
+      );
+      setNotice(`Permanently deleted “${current.name}”.`);
+    } else {
+      const vault = await api<SecretVaultMetadata>(
+        `${path}/value`,
+        "DELETE",
+        undefined,
+        current.vault.version,
+      );
+      setDetail((selected) =>
+        selected?.id === current.id ? { ...selected, vault } : selected,
+      );
+      setNotice(`Deleted Vault version ${vault.version} of “${current.name}”.`);
     }
-    if (
-      !window.confirm(
-        `Delete all stored fields in “${row.name}” (Vault version ${current.vault.version})? The secret will stay in the catalog.`,
-      )
-    )
-      return;
-    const vault = await api<SecretVaultMetadata>(
-      `${path}/value`,
-      "DELETE",
-      undefined,
-      current.vault.version,
-    );
-    setDetail((selected) =>
-      selected?.id === row.id ? { ...selected, vault } : selected,
-    );
-    setNotice(`Deleted Vault version ${vault.version} of “${row.name}”.`);
   }
   async function select(id: string) {
     // Unmount the old detail before loading a different record, clearing values.
@@ -232,11 +234,7 @@ export function ProjectSecrets({ project }: { project: string }) {
                   <button
                     className="secondary danger"
                     type="button"
-                    disabled={
-                      busy ||
-                      (detail?.id === row.id &&
-                        (!detail.vault.version || detail.vault.deleted))
-                    }
+                    disabled={busy}
                     aria-label={`Delete stored value for ${row.name}`}
                     onClick={() => run(() => deleteValue(row))}
                   >
@@ -247,6 +245,14 @@ export function ProjectSecrets({ project }: { project: string }) {
             </ul>
           ) : (
             <p>No secrets registered.</p>
+          )}
+          {deleting && (
+            <DeleteDialog
+              current={deleting}
+              path={`${base}/${deleting.id}`}
+              close={() => setDeleting(undefined)}
+              confirm={(hard) => confirmDelete(deleting, hard)}
+            />
           )}
           {detail && (
             <SecretEditor
@@ -268,6 +274,142 @@ export function ProjectSecrets({ project }: { project: string }) {
         </>
       )}
     </section>
+  );
+}
+
+function DeleteDialog({
+  current,
+  path,
+  close,
+  confirm,
+}: {
+  current: SecretDetail;
+  path: string;
+  close: () => void;
+  confirm: (hard: boolean) => Promise<void>;
+}) {
+  const canSoftDelete =
+    !!current.vault.version &&
+    !current.vault.deleted &&
+    !current.deletionPending;
+  const [mode, setMode] = useState<"soft" | "hard" | undefined>(
+    canSoftDelete ? "soft" : undefined,
+  );
+  const [ready, setReady] = useState<boolean>();
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState("");
+  useEffect(() => {
+    let active = true;
+    void api<{ hardDelete: boolean }>(`${path}/deletion-options`).then(
+      (result) => {
+        if (active) setReady(result.hardDelete);
+      },
+      () => {
+        if (active) setReady(false);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [path]);
+  return (
+    <Dialog
+      title={`Delete “${current.name}”?`}
+      close={() => {
+        if (!saving) close();
+      }}
+    >
+      <form
+        className="secret-form"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (saving || failure || !mode || (mode === "hard" && !ready)) return;
+          setSaving(true);
+          try {
+            await confirm(mode === "hard");
+            close();
+          } catch (error) {
+            setFailure((error as Error).message);
+            setSaving(false);
+          }
+        }}
+      >
+        <fieldset disabled={saving || !!failure}>
+          <legend>Deletion method</legend>
+          <label>
+            <input
+              type="radio"
+              name="delete-mode"
+              checked={mode === "soft"}
+              disabled={!canSoftDelete}
+              onChange={() => setMode("soft")}
+            />{" "}
+            Soft delete current version
+          </label>
+          <p>
+            {canSoftDelete
+              ? `Remove Vault version ${current.vault.version} from use. Keep the secret, its version history, and bot permissions.`
+              : "There is no active version available for soft deletion."}
+          </p>
+          <label>
+            <input
+              type="radio"
+              name="delete-mode"
+              checked={mode === "hard"}
+              disabled={!ready}
+              onChange={() => setMode("hard")}
+            />{" "}
+            Hard delete entire secret
+          </label>
+          <p>
+            Permanently erase every Vault version, including soft-deleted
+            versions, and remove the catalog entry and all bot permissions. This
+            cannot be undone.
+          </p>
+          {ready === undefined && (
+            <p role="status">Checking Vault permissions…</p>
+          )}
+          {ready === false && (
+            <p role="status">
+              Permanent deletion is unavailable for this project.
+            </p>
+          )}
+          {current.deletionPending && (
+            <p role="status">
+              Permanent deletion is pending. Confirm again to finish.
+            </p>
+          )}
+        </fieldset>
+        {failure && (
+          <p role="alert">
+            {failure} Close and reopen this dialog to check the current state.
+          </p>
+        )}
+        <div className="secret-actions">
+          <button
+            type="button"
+            className="secondary"
+            disabled={saving}
+            onClick={close}
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="secondary danger"
+            disabled={
+              saving || !!failure || !mode || (mode === "hard" && !ready)
+            }
+          >
+            {mode === "hard"
+              ? "Permanently delete secret"
+              : mode === "soft"
+                ? "Delete current version"
+                : "Confirm deletion"}
+          </button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
@@ -350,7 +492,7 @@ function SecretEditor({
         <button
           type="button"
           className="secondary danger"
-          disabled={busy || !detail.vault.version || detail.vault.deleted}
+          disabled={busy}
           onClick={onDelete}
         >
           <Trash2 size={15} /> Delete stored value

@@ -16,7 +16,7 @@ const BOT_PRINCIPAL = /^iam:arn:aws:iam::\d{12}:role\/[^\s#]+$/;
 const HUMAN_PRINCIPAL = /^cognito:[^\s#]+$/;
 const NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 const ID = /^\d{1,32}$/;
-export const OPERATIONS = Object.freeze(["provision","metadata","put","get","soft_delete","use",...GITHUB_OPERATIONS]);
+export const OPERATIONS = Object.freeze(["provision","metadata","put","get","soft_delete","hard_delete_ready","hard_delete","use",...GITHUB_OPERATIONS]);
 export const TOOL_OPERATIONS = Object.freeze(["instagram.read_metrics","instagram.publish","instagram.comment"]);
 export const ERROR_CODES = Object.freeze(["conflict","denied","invalid_request","not_found","unavailable","timeout","indeterminate","operation_disabled","not_provisioned"]);
 
@@ -140,7 +140,7 @@ export function authorizeRequest(req) {
   }
   const g=req.grant;
   // A bot's DNT role is never implicitly a secret admin capability.
-  if(req.operation==="provision"||req.operation==="soft_delete") fail("denied");
+  if(["provision","soft_delete","hard_delete_ready","hard_delete"].includes(req.operation)) fail("denied");
   if(req.operation==="metadata" && (g.read||g.write||g.use)) return req;
   if(req.operation==="put"&&g.write) return req;
   if(req.operation==="get"&&g.read&&g.modelReadable) return req;
@@ -149,7 +149,7 @@ export function authorizeRequest(req) {
 }
 export function validateResult(req,value) {
   if(GITHUB_OPERATIONS.includes(req.operation))return validateGithubResult(req,value);
-  if(req.operation==="provision") {
+  if(["provision","hard_delete_ready","hard_delete"].includes(req.operation)) {
     exact(value,["ok"]); if(value.ok!==true) fail("unavailable");
   } else if(req.operation==="metadata"||req.operation==="put"||req.operation==="soft_delete"){
     exact(value,["version","deleted"]); int(value.version,req.operation==="metadata"?0:1); bool(value.deleted);

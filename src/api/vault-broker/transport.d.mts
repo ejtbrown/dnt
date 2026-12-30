@@ -13,7 +13,7 @@ export type GithubUseArgs =
 export type RepositoryGrant = {repoId:string;repositoryId:string;read:boolean;publish:boolean;merge:boolean;mergeBases?:string[]};
 export type Request = {requestId:string;project:string;actor:Actor;grant?:Grant} & (
  | {operation:"provision"}
- | {operation:"metadata"|"get";secretId:string}
+ | {operation:"metadata"|"get"|"hard_delete_ready"|"hard_delete";secretId:string}
  | {operation:"put";secretId:string;fields:Record<string,string>;expectedVersion:number}
  | {operation:"soft_delete";secretId:string;expectedVersion:number}
  | {operation:"use";secretId:string;args:UseArgs}

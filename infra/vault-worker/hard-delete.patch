@@ -1,0 +1,137 @@
+--- a/src/protocol.mjs
++++ b/src/protocol.mjs
+@@ -16,7 +16,7 @@
+ const HUMAN_PRINCIPAL = /^cognito:[^\s#]+$/;
+ const NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+ const ID = /^\d{1,32}$/;
+-export const OPERATIONS = Object.freeze(["provision","metadata","put","get","soft_delete","use",...GITHUB_OPERATIONS]);
++export const OPERATIONS = Object.freeze(["provision","metadata","put","get","soft_delete","hard_delete_ready","hard_delete","use",...GITHUB_OPERATIONS]);
+ export const TOOL_OPERATIONS = Object.freeze(["instagram.read_metrics","instagram.publish","instagram.comment"]);
+ export const ERROR_CODES = Object.freeze(["conflict","denied","invalid_request","not_found","unavailable","timeout","indeterminate","operation_disabled","not_provisioned"]);
+ 
+@@ -140,7 +140,7 @@
+   }
+   const g=req.grant;
+   // A bot's DNT role is never implicitly a secret admin capability.
+-  if(req.operation==="provision"||req.operation==="soft_delete") fail("denied");
++  if(["provision","soft_delete","hard_delete_ready","hard_delete"].includes(req.operation)) fail("denied");
+   if(req.operation==="metadata" && (g.read||g.write||g.use)) return req;
+   if(req.operation==="put"&&g.write) return req;
+   if(req.operation==="get"&&g.read&&g.modelReadable) return req;
+@@ -149,7 +149,7 @@
+ }
+ export function validateResult(req,value) {
+   if(GITHUB_OPERATIONS.includes(req.operation))return validateGithubResult(req,value);
+-  if(req.operation==="provision") {
++  if(["provision","hard_delete_ready","hard_delete"].includes(req.operation)) {
+     exact(value,["ok"]); if(value.ok!==true) fail("unavailable");
+   } else if(req.operation==="metadata"||req.operation==="put"||req.operation==="soft_delete"){
+     exact(value,["version","deleted"]); int(value.version,req.operation==="metadata"?0:1); bool(value.deleted);
+--- a/src/worker.mjs
++++ b/src/worker.mjs
+@@ -45,6 +45,8 @@
+           case "metadata": value=await this.vault.metadata(req.project,req.secretId,ctx);break;
+           case "put": value=await this.vault.put(req.project,req.secretId,req.fields,req.expectedVersion,ctx);break;
+           case "get": value=await this.vault.get(req.project,req.secretId,ctx);break;
++          case "hard_delete_ready": value=await this.vault.hardDeleteReady(req.project,req.secretId,ctx);break;
++          case "hard_delete": value=await this.vault.hardDelete(req.project,req.secretId,ctx);break;
+           case "soft_delete": value=await this.vault.softDelete(req.project,req.secretId,req.expectedVersion,ctx);break;
+           case "use":{
+             const stored=await this.vault.get(req.project,req.secretId,ctx);
+--- a/src/vault.mjs
++++ b/src/vault.mjs
+@@ -148,6 +148,10 @@
+     secretId(id);validateFields(fields);
+     if(!Number.isSafeInteger(expectedVersion)||expectedVersion<0)throw new VaultBridgeError("invalid_request");
+     const c=await this.scoped(project,ctx);
++    // The single project worker executes one message at a time. Reject an
++    // already-authorized CAS-zero write delivered after an ID was retired.
++    if(expectedVersion===0 && (await this.metadataScoped(c,"__retired_"+id,ctx)).version)
++      throw new VaultBridgeError("conflict");
+     const r=await this.http.request("POST",`/v1/${c.mount}/data/${id}`,c.token,{options:{cas:expectedVersion},data:fields},ctx);
+     if(r.status!==200)errorStatus(r,"put");
+     return {version:positiveVersion(r.body?.data?.version),deleted:false};
+@@ -159,6 +163,31 @@
+     const {data,metadata} = r.body?.data??{};
+     if(!metadata||metadata.destroyed||metadata.deletion_time)throw new VaultBridgeError("not_found");
+     return {version:positiveVersion(metadata.version),fields:validateFields(data)};
++  }
++  async hardDeleteReady(project,id,ctx){
++    secretId(id);
++    const c=await this.scoped(project,ctx);
++    const path=`${c.mount}/metadata/${id}`;
++    const r=await this.http.request("POST","/v1/sys/capabilities-self",c.token,{paths:[path]},ctx);
++    const capabilities=r.body?.data?.[path];
++    if(r.status!==200 || !Array.isArray(capabilities) || !capabilities.includes("delete"))
++      throw new VaultBridgeError("operation_disabled");
++    return {ok:true};
++  }
++  async hardDelete(project,id,ctx){
++    secretId(id);
++    const c=await this.scoped(project,ctx);
++    // Reserve the UUID before purging. Retries finish a partially completed
++    // purge without ever exposing the old UUID for a first write again.
++    if(!(await this.metadataScoped(c,"__retired_"+id,ctx)).version){
++      const marker=await this.http.request("POST",`/v1/${c.mount}/data/__retired_${id}`,c.token,
++        {options:{cas:0},data:{retired:true}},ctx);
++      if(marker.status!==200)errorStatus(marker,"put");
++    }
++    const r=await this.http.request("DELETE",`/v1/${c.mount}/metadata/${id}`,c.token,undefined,ctx);
++    if(r.status!==204 && r.status!==404)errorStatus(r,"hard_delete");
++    if((await this.metadataScoped(c,id,ctx)).version)throw new VaultBridgeError("indeterminate");
++    return {ok:true};
+   }
+   async softDelete(project,id,expectedVersion,ctx){
+     secretId(id);
+--- a/src/transport.d.mts
++++ b/src/transport.d.mts
+@@ -13,7 +13,7 @@
+ export type RepositoryGrant = {repoId:string;repositoryId:string;read:boolean;publish:boolean;merge:boolean;mergeBases?:string[]};
+ export type Request = {requestId:string;project:string;actor:Actor;grant?:Grant} & (
+  | {operation:"provision"}
+- | {operation:"metadata"|"get";secretId:string}
++ | {operation:"metadata"|"get"|"hard_delete_ready"|"hard_delete";secretId:string}
+  | {operation:"put";secretId:string;fields:Record<string,string>;expectedVersion:number}
+  | {operation:"soft_delete";secretId:string;expectedVersion:number}
+  | {operation:"use";secretId:string;args:UseArgs}
+--- a/test/broker.test.mjs
++++ b/test/broker.test.mjs
+@@ -266,3 +266,38 @@
+  assert.equal(calls[2].ConditionExpression,"#state = :claimed");
+  assert.equal(calls[2].ExpressionAttributeValues[":body"].S,"encrypted");
+ });
++
++test("permanent deletion checks policy, removes key history, and fences delayed first writes",async()=>{
++ const metadata=new Map([[secretId,3]]);
++ const adminRequest=req("hard_delete");
++ authorizeRequest(adminRequest);
++ assert.throws(()=>authorizeRequest(botReq("hard_delete",grants({write:true}))),code("denied"));
++ const calls=[];
++ const http={async request(method,path,token,body){
++   calls.push([method,path]);
++   assert.equal(token,"test");
++   if(path.endsWith("/lookup-self"))return {status:200,body:{data:{ttl:300,policies:["dnt-msb-bridge"]}}};
++   if(path.endsWith("/capabilities-self"))return {status:200,body:{data:{[body.paths[0]]:["read","delete"]}}};
++   const key=path.split("/").pop();
++   if(method==="DELETE"){
++     assert.equal(path,"/v1/dnt-msb/metadata/"+secretId);
++     metadata.delete(key);return {status:204};
++   }
++   if(method==="POST" && path.includes("/data/__retired_")){
++     assert.equal(body.options.cas,0);metadata.set(key,1);return {status:200};
++   }
++   if(method==="GET" && path.includes("/metadata/")){
++     const v=key==="__bridge_mount"?1:metadata.get(key);
++     return v?{status:200,body:{data:{current_version:v,versions:{[v]:{destroyed:false,deletion_time:""}}}}}:{status:404};
++   }
++   assert.fail("Unexpected Vault operation");
++ }};
++ const vault=new VaultKV({http,projects:{MSB:{tokenFile:"/fixture/token"}},tokenReader:async()=>"test"});
++ assert.deepEqual(await vault.hardDeleteReady("MSB",secretId),{ok:true});
++ assert.deepEqual(await vault.hardDelete("MSB",secretId),{ok:true});
++ assert.deepEqual(await vault.hardDelete("MSB",secretId),{ok:true});
++ assert.equal(metadata.has(secretId),false);
++ await assert.rejects(vault.put("MSB",secretId,fields,0),code("conflict"));
++ await assert.rejects(vault.hardDelete("MSB","__bridge_mount"),code("invalid_request"));
++ assert.equal(calls.some(([method,path])=>method==="GET" && path.includes("/data/")),false);
++});
