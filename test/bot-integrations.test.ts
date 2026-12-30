@@ -22,7 +22,7 @@ import {
   generateAvatarDraft,
   type AvatarDraft,
 } from "../src/bots/avatar-drafts.js";
-import { botRegistry, type Bot } from "../src/bots/model.js";
+import { botKey, botRegistry, runnerRoleArn, type Bot } from "../src/bots/model.js";
 import { reconcileIntegration } from "../src/bots/reconcile-integrations.js";
 import { runnerSlackAccess } from "../src/bots/slack-access.js";
 import { synchronizeBot } from "../src/bots/sync.js";
@@ -404,7 +404,24 @@ test("runner Slack policy uses current project grants and current, verified boss
   const boss = "cognito:current";
   const former = "cognito:former";
   const roleArn = `arn:aws:iam::123456789012:role/dnt/bots/dnt-bot-${id}`;
-  const bot = { id, roleArn, bosses: [boss] } as Bot;
+  const agent = {
+    label: "App-mediated",
+    teamId: "T012345678",
+    appId: "A012345679",
+    userId: "U012345679",
+    botId: null,
+  };
+  const otherTeam = {
+    ...agent,
+    label: "Other workspace",
+    teamId: "T112345678",
+  };
+  const bot = {
+    id,
+    roleArn,
+    bosses: [boss],
+    agentBosses: [agent, otherTeam],
+  } as Bot;
   const botChannel = "C0123456789";
   const unrelated = "C1123456789";
   const now = Date.now();
@@ -458,14 +475,65 @@ test("runner Slack policy uses current project grants and current, verified boss
     },
   ]);
   const shared = await runnerSlackAccess(db, bot, now);
+  await db.commit([
+    {
+      row: {
+        pk: botRegistry,
+        sk: botKey(id),
+        version: 1,
+        value: {
+          ...bot,
+          name: "Builder",
+          status: "ready",
+          profileArn: "profile",
+        },
+      },
+      expected: null,
+    },
+  ]);
+  const service = new Service(
+    db,
+    new MemoryBlobs(),
+    new MemoryDirectory(false, [admin]),
+    "https://example.test",
+    "123456789012",
+  );
+  const response = await service.handle({
+    method: "GET",
+    path: "/agent/v1/runner/bots",
+    principal: `iam:${runnerRoleArn("123456789012")}`,
+    headers: {},
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.items[0].slack, shared);
   assert.deepEqual(shared?.channels, [
     { id: botChannel, generalConversation: false },
   ]);
   assert.deepEqual(shared?.dmUsers, ["U012345679"]);
+  assert.deepEqual(shared?.agentBosses, [agent]);
+  const legacy = await runnerSlackAccess(
+    db,
+    { ...bot, agentBosses: undefined },
+    now,
+  );
+  assert.deepEqual(legacy?.agentBosses, []);
+  const malformed = await runnerSlackAccess(
+    db,
+    { ...bot, agentBosses: [{ ...agent, botId: "invalid" }] },
+    now,
+  );
+  assert.deepEqual(malformed?.agentBosses, []);
+  const revoked = await runnerSlackAccess(db, { ...bot, agentBosses: [] }, now);
+  assert.deepEqual(revoked?.agentBosses, []);
   await db.commit([{ row: grants[2].row, expected: 1, remove: true }]);
   const remaining = await runnerSlackAccess(db, bot, now + 11 * 60_000);
   assert.deepEqual(remaining?.channels, [
     { id: botChannel, generalConversation: true },
   ]);
   assert.deepEqual(remaining?.dmUsers, []);
+  assert.deepEqual(
+    remaining?.agentBosses,
+    [agent],
+    "agent tuples do not depend on cached human lookup",
+  );
 });
