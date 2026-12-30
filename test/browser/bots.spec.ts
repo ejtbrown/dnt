@@ -136,8 +136,57 @@ test("manage bot enrollment, project access, and deletion from DNT", async ({
   await page
     .getByLabel("SOUL.md")
     .fill("Deliver verified work within project scope.");
+  await page.getByLabel("Agent label", { exact: true }).fill("ChatGPT");
+  await page
+    .getByLabel("Slack workspace ID", { exact: true })
+    .fill("T012345678");
+  await page.getByLabel("Slack app ID", { exact: true }).fill("A012345678");
+  await page
+    .getByLabel("Slack sender user ID", { exact: true })
+    .fill("U012345678");
+  await page
+    .getByRole("button", { name: "Add agent boss", exact: true })
+    .click();
+  await expect(
+    page.getByLabel("Agent boss label", { exact: true }),
+  ).toHaveValue("ChatGPT");
   await page.getByRole("button", { name: "Create bot" }).click();
   await expect(page.getByRole("status")).toHaveText("IAM role ready");
+  await expect(
+    page.getByLabel("Agent boss label", { exact: true }),
+  ).toHaveValue("ChatGPT");
+  const stored = (await f.serviceDb.query<Bot>(botRegistry, "BOT#", 100))
+    .rows[0].value;
+  expect(stored.agentBosses).toEqual([
+    {
+      label: "ChatGPT",
+      teamId: "T012345678",
+      appId: "A012345678",
+      userId: "U012345678",
+      botId: null,
+    },
+  ]);
+  await page
+    .getByLabel("Agent boss label", { exact: true })
+    .fill("ChatGPT Work");
+  await page.getByRole("button", { name: "Save bot", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Remove agent boss ChatGPT Work" }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Remove agent boss ChatGPT Work" })
+    .click();
+  await page.getByRole("button", { name: "Save bot", exact: true }).click();
+  await expect(
+    page.getByText("No agent bosses configured.", { exact: true }),
+  ).toBeVisible();
+  await expect
+    .poll(
+      async () =>
+        (await f.serviceDb.query<Bot>(botRegistry, "BOT#", 100)).rows[0].value
+          .agentBosses,
+    )
+    .toEqual([]);
   await expect(page.getByLabel("SOUL.md")).toHaveValue(
     "Deliver verified work within project scope.",
   );

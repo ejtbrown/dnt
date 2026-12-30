@@ -5,7 +5,7 @@ import {
   slackMessagingVersion,
   type BotIntegration,
 } from "./integrations.js";
-import { botRegistry, type Bot } from "./model.js";
+import { agentBossesInput, botRegistry, type Bot } from "./model.js";
 
 export async function projectSlackAccess(db: Store, roleArn: string) {
   const channels = new Map<string, boolean>();
@@ -61,5 +61,11 @@ export async function runnerSlackAccess(db: Store, bot: Bot, now = Date.now()) {
     userId: slack.userId,
     channels,
     dmUsers,
+    // Scope exact agent identities to this bot's current Slack workspace,
+    // without extending its existing channel or human DNT privileges.
+    // Legacy records and malformed persisted inputs fail closed.
+    agentBosses: (
+      agentBossesInput.safeParse(bot.agentBosses ?? []).data ?? []
+    ).filter((boss) => boss.teamId === slack.teamId),
   };
 }

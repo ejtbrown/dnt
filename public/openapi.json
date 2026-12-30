@@ -12398,6 +12398,51 @@
               ]
             }
           },
+          "agentBosses": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "teamId": {
+                  "type": "string",
+                  "pattern": "^T[A-Z0-9]{8,31}$"
+                },
+                "appId": {
+                  "type": "string",
+                  "pattern": "^A[A-Z0-9]{8,31}$"
+                },
+                "userId": {
+                  "type": "string",
+                  "pattern": "^[UW][A-Z0-9]{8,31}$"
+                },
+                "botId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^B[A-Z0-9]{8,31}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "label",
+                "teamId",
+                "appId",
+                "userId",
+                "botId"
+              ],
+              "additionalProperties": false
+            }
+          },
           "bosses": {
             "minItems": 1,
             "maxItems": 20,
@@ -12721,6 +12766,51 @@
                 "linux-dev",
                 "win11-dev"
               ]
+            }
+          },
+          "agentBosses": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "teamId": {
+                  "type": "string",
+                  "pattern": "^T[A-Z0-9]{8,31}$"
+                },
+                "appId": {
+                  "type": "string",
+                  "pattern": "^A[A-Z0-9]{8,31}$"
+                },
+                "userId": {
+                  "type": "string",
+                  "pattern": "^[UW][A-Z0-9]{8,31}$"
+                },
+                "botId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^B[A-Z0-9]{8,31}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "label",
+                "teamId",
+                "appId",
+                "userId",
+                "botId"
+              ],
+              "additionalProperties": false
             }
           },
           "bosses": {

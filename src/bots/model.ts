@@ -33,6 +33,30 @@ export function managedBotSession(arn: unknown) {
   return id ? { id, account: session[1] } : undefined;
 }
 
+// Slack requests and DNT management are distinct authority boundaries. An
+// agent boss is an exact Slack sender identity, never a DNT human principal.
+export const agentBossInput = z.strictObject({
+  label: z.string().trim().min(1).max(100),
+  teamId: z.string().regex(/^T[A-Z0-9]{8,31}$/),
+  appId: z.string().regex(/^A[A-Z0-9]{8,31}$/),
+  userId: z.string().regex(/^[UW][A-Z0-9]{8,31}$/),
+  // null means an app-mediated human user; an actual bot requires its bot ID.
+  botId: z
+    .string()
+    .regex(/^B[A-Z0-9]{8,31}$/)
+    .nullable(),
+});
+export type AgentBoss = z.infer<typeof agentBossInput>;
+export const agentBossKey = ({ teamId, appId, userId, botId }: AgentBoss) =>
+  JSON.stringify([teamId, appId, userId, botId]);
+export const agentBossesInput = z
+  .array(agentBossInput)
+  .max(20)
+  .refine(
+    (bosses) => new Set(bosses.map(agentBossKey)).size === bosses.length,
+    "Choose each agent identity once",
+  );
+
 export const botInput = z.strictObject({
   name: z.string().trim().min(1).max(100),
   soul: z.string().max(32_000),
@@ -44,6 +68,7 @@ export const botInput = z.strictObject({
       "Choose each host once",
     )
     .optional(),
+  agentBosses: agentBossesInput.optional(),
   bosses: z
     .array(
       z

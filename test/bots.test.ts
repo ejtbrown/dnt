@@ -14,6 +14,7 @@ import {
   botKey,
   botRegistry,
   managedBotSession,
+  runnerRoleArn,
   type Bot,
 } from "../src/bots/model.js";
 import { synchronizeBot, type BotRoles } from "../src/bots/sync.js";
@@ -95,6 +96,130 @@ function setup(db = new MemoryStore()) {
     (await request("GET", `/bots/${id}`)).body as Bot;
   return { db, request, create, read };
 }
+
+test("agent bosses are exact Slack identities chosen only by a DNT administrator", async () => {
+  const { db, request, read } = setup();
+  const chat = {
+    label: "ChatGPT",
+    teamId: "T012345678",
+    appId: "A012345678",
+    userId: "U012345678",
+    botId: null,
+  };
+  const jarvis = {
+    label: "Self",
+    teamId: chat.teamId,
+    appId: "A012345679",
+    userId: "U012345679",
+    botId: "B012345678",
+  };
+  const input = {
+    name: "Builder",
+    soul: "",
+    bosses: [boss],
+    agentBosses: [chat, jarvis],
+  };
+  for (const agentBosses of [
+    [{ ...chat, appId: "*" }],
+    [{ ...chat, teamId: "T" }],
+    [{ ...chat, userId: "cognito:teammate" }],
+    [{ ...jarvis, botId: "U012345678" }],
+    [{ ...chat, botId: undefined }],
+    [chat, { ...chat, label: "Duplicate" }],
+  ]) {
+    const result = await request("POST", "/bots", { ...input, agentBosses });
+    assert.equal(result.status, 400);
+  }
+  assert.equal(
+    (await request("POST", "/bots", input, undefined, boss)).status,
+    403,
+  );
+  const created = await request("POST", "/bots", input);
+  assert.equal(created.status, 202);
+  const bot: Bot = created.body;
+  assert.deepEqual(bot.agentBosses, [chat, jarvis]);
+  await synchronizeBot(
+    db,
+    { provision: async () => fakeProfile, remove: async () => {} },
+    bot.id,
+  );
+  const ready = await read(bot.id);
+  const url = `/bots/${bot.id}`;
+  assert.equal(
+    (await request("GET", url, undefined, undefined, boss)).status,
+    200,
+  );
+  assert.equal(
+    (await request("PATCH", url, { agentBosses: [] }, ready.version, boss))
+      .status,
+    403,
+  );
+  assert.equal(
+    (await request("PATCH", url, { agentBosses: [chat] }, ready.version, boss))
+      .status,
+    403,
+  );
+  const botPrincipal = `iam:${bot.roleArn}`;
+  assert.equal(
+    (await request("GET", url, undefined, undefined, botPrincipal)).status,
+    403,
+  );
+  assert.equal(
+    (
+      await request(
+        "PATCH",
+        url,
+        { agentBosses: [chat] },
+        ready.version,
+        botPrincipal,
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await request(
+        "GET",
+        url,
+        undefined,
+        undefined,
+        `iam:${runnerRoleArn(account)}`,
+      )
+    ).status,
+    403,
+  );
+  const updated = await request(
+    "PATCH",
+    url,
+    { agentBosses: [jarvis] },
+    ready.version,
+  );
+  assert.equal(updated.status, 200);
+  assert.deepEqual(updated.body.bosses, [boss]);
+  assert.deepEqual(updated.body.agentBosses, [jarvis]);
+  const named = await request(
+    "PATCH",
+    url,
+    { name: "Renamed" },
+    updated.body.version,
+    boss,
+  );
+  assert.equal(named.status, 200);
+  assert.deepEqual(
+    named.body.agentBosses,
+    [jarvis],
+    "human profile edits preserve agent grants",
+  );
+  const cleared = await request(
+    "PATCH",
+    url,
+    { agentBosses: [] },
+    named.body.version,
+  );
+  assert.equal(cleared.status, 200);
+  assert.deepEqual(cleared.body.agentBosses, []);
+  assert.deepEqual(cleared.body.bosses, [boss]);
+});
 
 test("managed bots stamp the registry identity on DNT records and activity", async () => {
   const { db, request, create, read } = setup();

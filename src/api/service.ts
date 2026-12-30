@@ -988,7 +988,10 @@ export class Service {
           403,
           "Only a DNT administrator can change Codex host access",
         );
-      if (patch.bosses && !admin)
+      if (
+        (patch.bosses !== undefined || patch.agentBosses !== undefined) &&
+        !admin
+      )
         throw new HttpError(403, "Only a DNT administrator can change bosses");
       if (patch.bosses) await this.verifyBosses(patch.bosses);
       if (bot.value.status !== "ready")
