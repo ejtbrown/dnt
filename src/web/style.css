@@ -3079,6 +3079,11 @@ dialog.work-item-dialog .dialog-title {
 .secret-form h3,.secret-editor h2,.secret-form p { margin:0; }
 .secret-form label { display:grid; gap:5px; }
 .secret-form label:has(input[type=checkbox]) { display:flex; align-items:center; gap:8px; }
+.secret-form label:has(input[type=radio]) {
+  display:flex; flex-direction:row; align-items:center; gap:8px;
+  margin:0; color:var(--text); font-size:inherit; font-weight:600;
+}
+.secret-form label:has(input[type=radio]) + p { margin:0 0 8px 24px; }
 .secret-actions,.secret-field,.secret-catalog { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
 .secret-field label { flex:1 1 160px; min-width:0; }
 .secret-form fieldset { display:grid; gap:8px; border:1px solid var(--line); border-radius:8px; }
