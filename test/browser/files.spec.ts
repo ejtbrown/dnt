@@ -21,6 +21,8 @@ test("Files upload, pinned link, rename, download and delete", async ({
       mimeType: "text/plain",
       buffer: Buffer.from("synthetic bytes"),
     });
+  await expect(page.getByLabel("Relative file path")).toHaveValue("sample.txt");
+  await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Upload", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("uploaded and verified");
   const link = page.getByRole("link", { name: "sample.txt" });

@@ -33,7 +33,8 @@ export function ProjectFilesPage({
   const [path, setPath] = useState("");
   const [selected, setSelected] = useState<File>();
   const [replace, setReplace] = useState<ProjectFile>();
-  const [busy, setBusy] = useState(false);
+  // Start disabled until initial listing has settled; avoid losing selections during mount.
+  const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [versions, setVersions] = useState<FileVersion[]>([]);
