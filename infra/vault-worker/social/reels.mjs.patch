@@ -1,0 +1,52 @@
+--- a/src/reels.mjs
++++ b/src/reels.mjs
+@@ -1,3 +1,4 @@
++import {SocialAccounts,accountToken} from "./social-accounts.mjs";
+ import https from "node:https";
+ import {createHash} from "node:crypto";
+ import {exact,fail,projectSlug,secretId,validateUseArgs,VaultBridgeError} from "./protocol.mjs";
+@@ -104,7 +105,7 @@
+       if(platform!=="facebook"||method!=="POST"||!/^\/video-upload\/v27\.0\/[1-9][0-9]{0,31}$/.test(path))fail("denied");
+       url=new URL(path,"https://rupload.facebook.com");
+     }else{
+-      if(!Object.hasOwn(META,platform)||!["GET","POST"].includes(method)||!/^\/(?:me|me\/video_reels|[1-9][0-9]{0,31}(?:\/(?:media|media_publish))?)$/.test(path))fail("denied");
++      if(!Object.hasOwn(META,platform)||!["GET","POST"].includes(method)||!/^\/(?:me|me\/accounts|me\/video_reels|[1-9][0-9]{0,31}(?:\/(?:media|media_publish))?)$/.test(path))fail("denied");
+       url=new URL("/"+VERSION+path,META[platform]);
+     }
+     const form=new URLSearchParams(parameters??{});if(form.has("access_token"))fail("denied");
+@@ -124,21 +125,27 @@
+ export class ReelPublisher{
+   constructor({bindings,fileOrigin,http,vault,inspect=validateMp4,now=Date.now,fallback}){
+     this.bindings=verifyReelConfig(bindings,fileOrigin);
++    this.accounts=new SocialAccounts(vault,http,this.bindings);
+     Object.assign(this,{fileOrigin,http,vault,inspect,now,fallback});
+   }
+   async use(project,fields,args,requestId,ctx){
+     if(!reelOperations.includes(args.operation))return this.fallback.use(project,fields,args,requestId,ctx);
+     validateUseArgs(args);
+     const platform=args.operation.split(".")[0], p=args.parameters;
+-    const binding=this.bindings.find(b=>b.project===project&&b.platform===platform&&b.secretId===ctx.secretId);
++    const {binding}=await this.accounts.load(project,platform,ctx.secretId,ctx);
+     if(!binding)fail("operation_disabled");
+-    if(fields?.accountId!==binding.accountId||typeof fields.accessToken!=="string"||!/^[A-Za-z0-9_.-]{20,4096}$/.test(fields.accessToken))fail("denied");
+-    const token=fields.accessToken;
+-    const call=async(method,path,params,uploadURL)=>response(await this.http.request(platform,method,path,token,params,ctx,uploadURL),method==="POST");
+-    // Verify token is for the exact enrolled publishing account on each call.
+-    const me=await call("GET","/me",{fields:platform==="instagram"?"user_id,username":"id,name"});
+-    const record=Array.isArray(me.data)&&me.data.length===1?me.data[0]:me;
+-    if((platform==="instagram"?record.user_id:record.id)!==binding.accountId)fail("denied");
++    if(binding.legacy && fields?.accountId!==binding.accountId)fail("denied");
++    const token=accountToken(fields,binding.tokenField);
++    const graph=binding.mode==="instagram-facebook"?"facebook":platform;
++    const call=async(method,path,params,uploadURL)=>response(await this.http.request(graph,method,path,token,params,ctx,uploadURL),method==="POST");
++    if(binding.legacy){
++      const me=await call("GET","/me",{fields:platform==="instagram"?"user_id,username":"id,name"});
++      const record=Array.isArray(me.data)&&me.data.length===1?me.data[0]:me;
++      if((platform==="instagram"?record.user_id:record.id)!==binding.accountId)fail("denied");
++    }else{
++      const verified=await this.accounts.verify(binding,fields,ctx);
++      if(verified.accountId!==binding.accountId)fail("denied");
++    }
+     const publicationId=receiptId(project,platform,binding.accountId,p.fileId,p.versionId);
+     const pending={publicationId,status:"pending"}, uncertain={publicationId,status:"reconcile_required"};
+     const fingerprint=hash(JSON.stringify([p.fileId,p.versionId,p.caption,p.source.sha256]));

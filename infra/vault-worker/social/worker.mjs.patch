@@ -1,0 +1,10 @@
+--- a/src/worker.mjs
++++ b/src/worker.mjs
+@@ -41,6 +41,7 @@
+         const ctx={deadline:expiresAt,signal:AbortSignal.timeout(Math.max(1,expiresAt-this.now()))};
+         let value;
+         switch(req.operation){
++          case "social.account": value=await this.provider.accounts.manage(req,ctx);break;
+           case "provision": value=await this.vault.provision(req.project,ctx);break;
+           case "metadata": value=await this.vault.metadata(req.project,req.secretId,ctx);break;
+           case "put": value=await this.vault.put(req.project,req.secretId,req.fields,req.expectedVersion,ctx);break;

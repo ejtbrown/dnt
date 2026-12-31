@@ -1,0 +1,8 @@
+--- a/test/reels.test.mjs
++++ b/test/reels.test.mjs
+@@ -14 +14 @@
+- const vault={async instagramPublicationGet(){if(!record)throw new VaultBridgeError("not_found");return structuredClone(record)},
++ const vault={async instagramPublicationGet(p,key){if(key!==receiptId(project,platform,accountId,fileId,versionId)||!record)throw new VaultBridgeError("not_found");return structuredClone(record)},
+@@ -98 +98 @@
+-  const denied=new ReelPublisher({bindings:[],http:{request:()=>assert.fail("no external request")},vault:{},fallback:{}});
++  const denied=new ReelPublisher({bindings:[],http:{request:()=>assert.fail("no external request")},vault:{async instagramPublicationGet(){throw new VaultBridgeError("not_found")}},fallback:{}});

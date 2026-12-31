@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { KeyRound, Plus, Trash2, Eye, EyeOff } from "lucide-react";
+import { SocialAccount } from "./social-account.js";
 import { Dialog } from "./dialog.js";
 import { api } from "./api.js";
 import {
@@ -640,6 +641,7 @@ function SecretEditor({
           </button>
         </div>
       </form>
+      <SocialAccount key={path + ":" + detail.vault.version} path={path} busy={busy} run={run} />
       {detail.vault.version > 0 && !detail.vault.deleted && (
         <div className="secret-form">
           <h3>Explicit access</h3>

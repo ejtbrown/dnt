@@ -5,6 +5,8 @@ import {
 
 import {GITHUB_OPERATIONS,validateGithubRequest,authorizeGithubRequest,validateGithubResult} from "./github-schema.mjs";
 
+import {validateSocialArgs,validateSocialResult} from "./social-schema.mjs";
+
 export const VERSION = 1;
 export const MAX_LIFETIME_MS = 25_000;
 const MAX_ENVELOPE_BYTES = 100_000;
@@ -16,7 +18,7 @@ const BOT_PRINCIPAL = /^(?:oauth-[a-f0-9]{64}|iam:arn:aws:iam::\d{12}:role\/[^\s
 const HUMAN_PRINCIPAL = /^cognito:[^\s#]+$/;
 const NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 const ID = /^\d{1,32}$/;
-export const OPERATIONS = Object.freeze(["provision","metadata","put","get","soft_delete","hard_delete_ready","hard_delete","use",...GITHUB_OPERATIONS]);
+export const OPERATIONS = Object.freeze(["social.account","provision","metadata","put","get","soft_delete","hard_delete_ready","hard_delete","use",...GITHUB_OPERATIONS]);
 export const TOOL_OPERATIONS = Object.freeze(["instagram.read_metrics","instagram.publish","instagram.comment","instagram.publish_reel","facebook.publish_reel"]);
 export const ERROR_CODES = Object.freeze(["conflict","denied","invalid_request","not_found","unavailable","timeout","indeterminate","operation_disabled","not_provisioned"]);
 
@@ -125,7 +127,11 @@ export function validateRequest(req) {
     if(["secretId","fields","expectedVersion","args"].some(k=>Object.hasOwn(req,k))) fail();
   } else {
     secretId(req.secretId);
-    if(operation==="put") {
+    if(operation==="social.account"){
+      exact(req,["requestId","operation","project","actor","secretId","args"]);
+      if(req.actor.kind!=="user" || req.actor.role!=="Admin")fail("denied");
+      validateSocialArgs(req.args,exact,fail);
+    } else if(operation==="put") {
       validateFields(req.fields); int(req.expectedVersion,0);
       if(Object.hasOwn(req,"args")) fail();
     } else if(operation==="soft_delete") {
@@ -157,6 +163,7 @@ export function authorizeRequest(req) {
   fail("denied");
 }
 export function validateResult(req,value) {
+  if(req.operation==="social.account")return validateSocialResult(value,exact,fail);
   if(GITHUB_OPERATIONS.includes(req.operation))return validateGithubResult(req,value);
   if(["provision","hard_delete_ready","hard_delete"].includes(req.operation)) {
     exact(value,["ok"]); if(value.ok!==true) fail("unavailable");

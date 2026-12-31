@@ -10,6 +10,7 @@ import type { SecretVaultMetadata } from "../shared/secrets.js";
  * implicitly in production. Reset on process restart. Use synthetic values ONLY. */
 export class SyntheticVault implements VaultBridge {
   readonly synthetic = true;
+  private social = new Map<string, import("../shared/social-account.js").SocialState>();
   private retired = new Set<string>();
   private projects = new Set<string>();
   private publications = new Map<
@@ -40,6 +41,25 @@ export class SyntheticVault implements VaultBridge {
     const record = this.records.get(key);
     const metadata = record?.metadata ?? { version: 0, deleted: false };
     switch (operation) {
+      case "social.account": {
+        if (!user) throw new VaultBridgeError("denied");
+        const a=input.args;
+        const socialKey=JSON.stringify([key,a.mode==="facebook"?"facebook":"instagram"]);
+        const state=this.social.get(socialKey)??{connected:false,revision:0};
+        if(a.action==="status")return state;
+        if(a.action!=="verify" && a.revision!==state.revision)throw new VaultBridgeError("conflict");
+        if(a.action==="disconnect"){
+          const next={revision:state.revision+Number(state.connected),connected:false};
+          this.social.set(socialKey,next);return next;
+        }
+        if(!record || !Object.hasOwn(record.fields,a.tokenField) || metadata.deleted)throw new VaultBridgeError("denied");
+        const accountId=a.mode==="facebook"?"100123456":"200123456";
+        const verified={mode:a.mode,accountId,name:"Synthetic account",connected:false,revision:state.revision};
+        if(a.action==="verify")return verified;
+        if(a.accountId!==accountId)throw new VaultBridgeError("denied");
+        const next={...verified,revision:state.revision+1,connected:true};
+        this.social.set(socialKey,next);return next;
+      }
       case "hard_delete_ready":
         if (!user) throw new VaultBridgeError("denied");
         return { ok: true };

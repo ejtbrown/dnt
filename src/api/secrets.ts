@@ -1,3 +1,4 @@
+import { socialAction, socialState } from "../shared/social-account.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -415,6 +416,20 @@ export class ProjectSecrets {
       )
     )
       throw new SecretError(409, "Permanent deletion is pending");
+    if (action === "social-account" && !botId && req.method === "POST") {
+      requireAdmin();
+      const args = parsed(socialAction, req.body);
+      try {
+        return safe(wire(socialState, await request({operation:"social.account", secretId:id, args}, [check(secret)])));
+      } catch (error) {
+        if (error instanceof VaultBridgeError) {
+          if (error.code === "conflict") throw new SecretError(409, "Connection changed. Reload the connection and verify again.");
+          if (error.code === "denied" || error.code === "not_found") throw new SecretError(422, "Account verification failed. Check the login method, token field, Page access and account ID.");
+          throw new SecretError(503, "The publishing broker could not complete this request. Check connection status before retrying.");
+        }
+        throw error;
+      }
+    }
     if (hardDelete || checkDeletion) {
       requireAdmin();
       const ok = z.strictObject({ ok: z.literal(true) });

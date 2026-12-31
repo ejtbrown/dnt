@@ -12,9 +12,11 @@ OpenClaw uses two narrowly typed social publishing operations, `instagram.publis
 
 ## Account setup (disabled by default)
 
-The administrator enrolls the precise account in the broker's privileged, nonsecret config, e.g. an optional `reelProviders` array of rows `{ "project": "EXAMPLE", "platform": "instagram" | "facebook", "secretId": "<catalog UUID>", "accountId": "<numeric business account or Facebook Page ID>" }`. Set the exact `reelFileOrigin` to the deployed project Files S3 virtual-hosted origin (HTTPS only, no path), not an arbitrary origin or a bot-supplied value. An explicit binding is required for each project and platform. The same account cannot be substituted by the model; every request verifies the provider token's `/me` identity against the enrolled destination. Vault stores the corresponding `accountId` and `accessToken`; the bot needs Use with only the specific operation, not Read or Model readable. For Instagram Login, use a professional account token with required Instagram business basic/content-publish scopes; for Facebook, use the Page access token and required Page video publication scopes. Confirm current provider requirements and app review before enrollment.
+In **Secrets**, open the stored credential and expand **Reel publishing account**. Choose Facebook Page, Instagram Login, or Instagram through Facebook Login. Enter the field name holding the token. For Instagram through Facebook Login with a user token, also enter the Facebook Page ID. Use **Verify identity** to see the provider-confirmed name and numeric ID, then **Connect verified account**. Verification makes read-only calls. The broker repeats the identity check at connection and publication. The provider still enforces publishing scopes and app review when publishing.
 
-A deployment with no reelProviders entries is a safe no-publish installation. Actual posting is authorized only by an accepted boss instruction and the existing project/secret/file role checks; no built-in/default credentials, wildcards, or example accounts are activated.
+Use **Check connection** to inspect an existing binding and **Disconnect account** to revoke it. The connected account is scoped to this project, credential and platform. The existing Bot permissions form controls who may use it. Enable Tool-only Use and the platform’s Reel operation for the intended bot.
+
+The broker release must support `social.account` and its trusted `reelFileOrigin` must be set at deployment. Connections take effect without a restart. Existing host-configured bindings are shown and remain usable until replaced or disabled in the UI. Account rotations use the existing Store or rotate values form.
 
 ## Data transfer and durability
 
@@ -24,3 +26,7 @@ Mock validation covers the complete typed operations without any actual external
 
 The two typed reel operations use a bounded 22-second encrypted broker envelope within the 28-second DNT API invocation. Existing credentials and GitHub operations retain their 8-second envelope and single-attempt semantics.
 Media must be fast enough to stream and SHA-256 verify within the remaining deadline (approximately 13 seconds before overhead, reserving time for provider work). The 512 MiB storage limit does not imply every file will publish within that time. If preflight cannot finish, publication fails before transfer to Meta; shorten/re-encode the reel or retry the unchanged approved operation when connectivity improves.
+
+### Worker release
+
+For the one-time upgrade from the OAuth broker release, run `sudo bash infra/vault-worker/social/install.sh` from this release on the Vault host. The installer stages and tests the worker, preserves its config and existing grants, and restores the previous unit on an activation failure. After activation, administrators manage each account entirely in Secrets.
