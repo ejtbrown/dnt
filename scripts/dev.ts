@@ -1,3 +1,5 @@
+import {createHash,randomUUID} from "node:crypto";
+import type {FileStorage} from "../src/api/project-files.js";
 import {SyntheticGitHub} from "../src/api/synthetic-github.js";
 import { botRegistry } from "../src/bots/model.js";
 import { synchronizeBot } from "../src/bots/sync.js";
@@ -66,6 +68,18 @@ class LocalBlobs implements Blobs {
 const db = new LocalStore();
 const principal = "cognito:local-developer";
 const directory = new MemoryDirectory(false, [principal]);
+const localFileTokens=new Map<string,{key:string;method:string;size?:number;sha256?:string}>();
+const localFileBytes=new Map<string,Buffer>();
+const localFiles:FileStorage={
+  async discard(key){localFileBytes.delete(key);},
+  async upload(key,input) {const id=randomUUID();localFileTokens.set(id,{key,method:"PUT",...input});return {uploadUrl:origin+"/synthetic-file/"+id,headers:{"content-type":"application/octet-stream"}};},
+  async verifyAndCommit(staging,destination,input) {
+    const bytes=localFileBytes.get(staging);
+    if(!bytes||bytes.length!==input.size||createHash("sha256").update(bytes).digest("hex")!==input.sha256) throw new Error("Synthetic upload mismatch");
+    localFileBytes.set(destination,bytes);
+  },
+  async download(key) {const id=randomUUID();localFileTokens.set(id,{key,method:"GET"});return origin+"/synthetic-file/"+id;},
+};
 const service = new Service(
   db,
   new LocalBlobs(),
@@ -76,6 +90,7 @@ const service = new Service(
   undefined,
   process.env.DNT_SYNTHETIC_VAULT === "true" ? new SyntheticVault() : undefined,
   process.env.DNT_SYNTHETIC_GITHUB === "true" ? new SyntheticGitHub() : undefined,
+  localFiles,
 );
 const localBotRoles = {
   provision: async () => undefined,
@@ -102,6 +117,20 @@ const server = createServer(async (request, response) => {
     response.writeHead(403);
     response.end("Forbidden origin");
     return;
+  }
+  if (url.pathname.startsWith("/synthetic-file/")) {
+    const grant=localFileTokens.get(url.pathname.slice("/synthetic-file/".length));
+    if(!grant||grant.method!==request.method){response.writeHead(404);response.end();return;}
+    if(grant.method==="PUT"){
+      const chunks:Buffer[]=[];let count=0;
+      for await(const chunk of request){count+=chunk.length;if(count>grant.size!){response.writeHead(413);response.end();return;}chunks.push(chunk);}
+      const bytes=Buffer.concat(chunks);
+      if(bytes.length!==grant.size||createHash("sha256").update(bytes).digest("hex")!==grant.sha256||localFileBytes.has(grant.key)){response.writeHead(422);response.end();return;}
+      localFileBytes.set(grant.key,bytes);response.writeHead(200);response.end();return;
+    }
+    const bytes=localFileBytes.get(grant.key);
+    if(!bytes){response.writeHead(404);response.end();return;}
+    response.writeHead(200,{"content-type":"application/octet-stream","content-disposition":"attachment"});response.end(bytes);return;
   }
   if (url.pathname === "/config.json") {
     response.setHeader("content-type", "application/json");

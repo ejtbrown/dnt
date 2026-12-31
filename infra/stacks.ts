@@ -46,8 +46,9 @@ import type { Config } from "./config.js";
 export class DataStack extends Stack {
   readonly table: dynamodb.Table;
   readonly content: s3.Bucket;
+  readonly files: s3.Bucket;
   readonly oauth: dynamodb.Table;
-  constructor(scope: Construct, id: string, props: StackProps) {
+  constructor(scope: Construct, id: string, props: StackProps, config: Config) {
     super(scope, id, { ...props, terminationProtection: true });
     this.table = new dynamodb.Table(this, "Records", {
       stream: dynamodb.StreamViewType.NEW_IMAGE,
@@ -72,6 +73,14 @@ export class DataStack extends Stack {
         },
         { prefix: avatarPreviewPrefix, expiredObjectDeleteMarker: true },
       ],
+    });
+    this.files = new s3.Bucket(this, "ProjectFiles", {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      removalPolicy: RemovalPolicy.RETAIN,
+      cors: [{ allowedOrigins: [`https://${config.domain}`], allowedMethods: [s3.HttpMethods.PUT,s3.HttpMethods.GET], allowedHeaders: ["content-type","x-amz-checksum-sha256","if-none-match"], maxAge: 300 }],
+      lifecycleRules: [{ prefix: "staging/", expiration: Duration.days(2), abortIncompleteMultipartUploadAfter: Duration.days(1) }],
     });
     this.oauth = new dynamodb.Table(this, "OAuthRecords", {
       partitionKey: { name: "pk", type: dynamodb.AttributeType.STRING },
@@ -134,13 +143,16 @@ export class AppStack extends Stack {
       architecture: lambda.Architecture.ARM_64,
       handler: "index.handler",
       code: lambda.Code.fromAsset("dist/api"),
-      timeout: Duration.seconds(15),
+      timeout: Duration.seconds(28),
       memorySize: 256,
       logGroup: functionLogs,
       environment: {
         PUBLIC_ORIGIN: `https://${config.domain}`,
         TABLE_NAME: data.table.tableName,
         CONTENT_BUCKET: data.content.bucketName,
+        FILES_BUCKET: data.files.bucketName,
+        FILE_MAX_BYTES: String(config.fileMaxBytes ?? 512 * 1024 ** 2),
+        FILE_PROJECT_QUOTA_BYTES: String(config.fileProjectQuotaBytes ?? 20 * 1024 ** 3),
         COGNITO_ISSUER: issuer,
         COGNITO_CLIENT_ID: clientId.valueAsString,
         COGNITO_POOL_ID: poolId.valueAsString,
@@ -203,6 +215,11 @@ export class AppStack extends Stack {
     data.table.grantReadWriteData(fn);
     data.content.grantRead(fn);
     data.content.grantPut(fn);
+    data.files.grantRead(fn, "staging/*");
+    data.files.grantPut(fn, "staging/*");
+    data.files.grantRead(fn, "objects/*");
+    data.files.grantPut(fn, "objects/*");
+    fn.addToRolePolicy(new iam.PolicyStatement({actions:["s3:DeleteObject"],resources:[data.files.arnForObjects("objects/*")]}));
     if (config.botMail) new BotMailInfrastructure(this, config, data.table, fn);
     // No polling, VPC, gateway or always-on server: publish committed audit inserts.
     // Subscriptions are operator-owned and deliberately not created implicitly.
@@ -479,6 +496,9 @@ export class AppStack extends Stack {
       environment: {
         TABLE_NAME: data.table.tableName,
         CONTENT_BUCKET: data.content.bucketName,
+        FILES_BUCKET: data.files.bucketName,
+        FILE_MAX_BYTES: String(config.fileMaxBytes ?? 512 * 1024 ** 2),
+        FILE_PROJECT_QUOTA_BYTES: String(config.fileProjectQuotaBytes ?? 20 * 1024 ** 3),
         OAUTH_TABLE: data.oauth.tableName,
         PUBLIC_ORIGIN: `https://${config.domain}`,
         COGNITO_ISSUER: issuer,
@@ -491,6 +511,11 @@ export class AppStack extends Stack {
     data.table.grantReadWriteData(mcp);
     data.content.grantRead(mcp);
     data.content.grantPut(mcp);
+    data.files.grantRead(mcp, "staging/*");
+    data.files.grantPut(mcp, "staging/*");
+    data.files.grantRead(mcp, "objects/*");
+    data.files.grantPut(mcp, "objects/*");
+    mcp.addToRolePolicy(new iam.PolicyStatement({actions:["s3:DeleteObject"],resources:[data.files.arnForObjects("objects/*")]}));
     data.oauth.grantReadWriteData(mcp);
     mcp.addToRolePolicy(
       new iam.PolicyStatement({
@@ -506,6 +531,26 @@ export class AppStack extends Stack {
         ],
       }),
     );
+    const fileGc = new lambda.Function(this,"FileGarbageCollector",{
+      runtime:lambda.Runtime.NODEJS_24_X,
+      architecture:lambda.Architecture.ARM_64,
+      handler:"index.handler",
+      code:lambda.Code.fromAsset("dist/file-gc"),
+      timeout:Duration.seconds(60),
+      memorySize:256,
+      reservedConcurrentExecutions:1,
+      logGroup:new logs.LogGroup(this,"FileGarbageCollectorLogs",{retention:logs.RetentionDays.ONE_MONTH,removalPolicy:RemovalPolicy.RETAIN}),
+      environment:{TABLE_NAME:data.table.tableName,FILES_BUCKET:data.files.bucketName},
+    });
+    fileGc.addToRolePolicy(new iam.PolicyStatement({
+      actions:["dynamodb:GetItem","dynamodb:Query","dynamodb:PutItem","dynamodb:DeleteItem","dynamodb:ConditionCheckItem"],
+      resources:[data.table.tableArn],
+      conditions:{"ForAllValues:StringLike":{"dynamodb:LeadingKeys":["FILEGC","PROJECT#*"]}},
+    }));
+    fileGc.addToRolePolicy(new iam.PolicyStatement({actions:["s3:DeleteObject"],resources:[data.files.arnForObjects("objects/*")]}));
+    // Reuse the exact deployment-authorized minute rule. The dedicated worker
+    // gates its own work to 15-minute intervals; the existing target is unchanged.
+    integrationSchedule.addTarget(new eventTargets.LambdaFunction(fileGc,{retryAttempts:0,maxEventAge:Duration.minutes(1)}));
     const mcpIntegration = new HttpLambdaIntegration("McpService", mcp);
     const mcpRoutes = [
       "/mcp",
@@ -564,7 +609,7 @@ export class AppStack extends Stack {
     });
     const routing = new cloudfront.Function(this, "SpaRouting", {
       code: cloudfront.FunctionCode.fromInline(
-        "function handler(event) { var r = event.request; if (r.uri === '/auth/callback' || /^\\/t\\/[^/]+$/.test(r.uri) || /^\\/d\\/[^/]+$/.test(r.uri)) r.uri = '/index.html'; return r; }",
+        "function handler(event) { var r = event.request; if (r.uri === '/auth/callback' || /^\\/t\\/[^/]+$/.test(r.uri) || /^\\/d\\/[^/]+$/.test(r.uri) || /^\\/f\\/[^/]+\\/[^/]+\\/[^/]+$/.test(r.uri)) r.uri = '/index.html'; return r; }",
       ),
     });
     const security = new cloudfront.ResponseHeadersPolicy(
@@ -588,7 +633,7 @@ export class AppStack extends Stack {
             override: true,
           },
           contentSecurityPolicy: {
-            contentSecurityPolicy: webContentSecurityPolicy(config.authDomain),
+            contentSecurityPolicy: webContentSecurityPolicy(config.authDomain, `https://${data.files.bucketName}.s3.${config.region}.amazonaws.com`),
             // Consent permits its validated OAuth callback as a form redirect.
             override: false,
           },

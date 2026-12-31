@@ -11,7 +11,7 @@ const app = new App({
 });
 const config = loadConfig();
 const props = { env: { account: config.account, region: config.region } };
-const data = new DataStack(app, "dnt-data", props);
+const data = new DataStack(app, "dnt-data", props, config);
 const service = new AppStack(app, "dnt-app", config, data, props);
 const tooling = new ToolingStack(app, "dnt-tooling", config, props);
 iam.PermissionsBoundary.of(service).apply(
@@ -433,7 +433,7 @@ test("only the exact public page GET is anonymous and direct links reach the SPA
   const handler = new Function(
     `${routing.Properties.FunctionCode}; return handler;`,
   )();
-  for (const uri of ["/t/ROOT-1", "/d/admin-uuid", "/auth/callback"])
+  for (const uri of ["/t/ROOT-1", "/d/admin-uuid", "/f/ROOT/file/version", "/auth/callback"])
     assert.equal(handler({ request: { uri } }).uri, "/index.html");
   for (const uri of [
     "/api/v1/projects",
@@ -453,7 +453,11 @@ test("CloudFront preserves consent-specific referrer and form redirect policies"
           ReferrerPolicy: { ReferrerPolicy: "no-referrer", Override: false },
           ContentSecurityPolicy: {
             Override: false,
-            ContentSecurityPolicy: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ${new URL(config.authDomain).origin}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https://github.com`,
+            ContentSecurityPolicy: {"Fn::Join":["",[
+              `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ${new URL(config.authDomain).origin} https://`,
+              Match.anyValue(),
+              `.s3.${config.region}.amazonaws.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https://github.com`,
+            ]]},
           },
           ContentTypeOptions: { Override: true },
         }),
@@ -536,7 +540,7 @@ test("Vault producer permissions attach only to the original API role and exact 
       "ApiFunctionServiceRole",
     ),
   );
-  assert.equal(api[1].Properties.Timeout, 15);
+  assert.equal(api[1].Properties.Timeout, 28);
   assert.deepEqual(
     api[1].Properties.Environment.Variables.VAULT_BRIDGE_QUEUE_URL,
     bridge.queueUrl,
@@ -558,4 +562,16 @@ test("Vault producer permissions attach only to the original API role and exact 
           key.startsWith("VAULT_BRIDGE_"),
         ),
       );
+});
+
+test("project files use a dedicated private encrypted bucket with exact browser CORS and staging expiry",()=>{
+  dataTemplate.hasResource("AWS::S3::Bucket",{
+    DeletionPolicy:"Retain",
+    Properties:Match.objectLike({
+      BucketEncryption:{ServerSideEncryptionConfiguration:[{ServerSideEncryptionByDefault:{SSEAlgorithm:"AES256"}}]},
+      PublicAccessBlockConfiguration:{BlockPublicAcls:true,BlockPublicPolicy:true,IgnorePublicAcls:true,RestrictPublicBuckets:true},
+      CorsConfiguration:{CorsRules:[{AllowedMethods:["PUT","GET"],AllowedOrigins:[`https://${config.domain}`],AllowedHeaders:["content-type","x-amz-checksum-sha256","if-none-match"],MaxAge:300}]},
+      LifecycleConfiguration:{Rules:[Match.objectLike({Prefix:"staging/",ExpirationInDays:2,Status:"Enabled"})]},
+    })
+  });
 });

@@ -20,6 +20,8 @@ import {
   type SecretGrant,
   type SecretCatalog,
   type SecretBot,
+  type VaultSecretUse,
+  type ReelSource,
 } from "../shared/secrets.js";
 import {
   Conflict,
@@ -87,10 +89,26 @@ const check = (row: Row<any>): Check => ({
   version: row.version,
 });
 
+type FileDownload = ReelSource & {
+  fileId: string;
+  versionId: string;
+  filename: string;
+  contentType: string;
+};
+type FileMint = (
+  project: Row<Project>,
+  membership: Row<Membership>,
+  bot: Row<Bot> | undefined,
+  fileId: string,
+  versionId: string,
+  expiresInSeconds?: 300 | 900,
+) => Promise<FileDownload>;
+
 export class ProjectSecrets {
   constructor(
     readonly db: Store,
     readonly bridge: VaultBridge | undefined,
+    readonly fileMint?: FileMint,
   ) {}
 
   async handle(
@@ -624,11 +642,64 @@ export class ProjectSecrets {
       // Reject any extra upstream fields, strings or payloads; only typed
       // operation output may become model-visible. Broker also enforces and
       // strips credentials. Never forward an arbitrary provider response.
+      let brokerArgs: VaultSecretUse;
+      if (
+        args.operation === "instagram.publish_reel" ||
+        args.operation === "facebook.publish_reel"
+      ) {
+        if (!this.fileMint)
+          throw new SecretError(503, "Project Files integration unavailable");
+        const { fileId, versionId, caption } = args.parameters;
+        // Use the original enrolled bot and current role, not the Vault
+        // worker or a privileged service identity. Never expose this URL to
+        // the caller, and do not let the caller control source metadata.
+        let file: FileDownload;
+        try {
+          file = await this.fileMint(
+            project,
+            membership,
+            bot,
+            fileId,
+            versionId,
+            900,
+          );
+        } catch (e) {
+          const status = (e as { status?: number })?.status;
+          throw new SecretError(
+            status === 403 || status === 404 ? status : 503,
+            "Project media unavailable",
+          );
+        }
+        if (
+          file.fileId !== fileId ||
+          file.versionId !== versionId ||
+          file.contentType !== "video/mp4" ||
+          !/\.mp4$/i.test(file.filename) ||
+          !Number.isSafeInteger(file.size) ||
+          file.size < 24 ||
+          file.size > 512 * 1024 * 1024 ||
+          !/^[0-9a-f]{64}$/.test(file.sha256)
+        )
+          throw new SecretError(
+            400,
+            "Reel requires a verified MP4 file version",
+          );
+        const { size, sha256, downloadUrl, expiresAt } = file;
+        brokerArgs = {
+          operation: args.operation,
+          parameters: {
+            fileId,
+            versionId,
+            caption,
+            source: { size, sha256, downloadUrl, expiresAt },
+          },
+        };
+      } else brokerArgs = args;
       const requestId = randomUUID();
       let raw: unknown;
       try {
         raw = await request(
-          { operation: "use", secretId: id, args },
+          { operation: "use", secretId: id, args: brokerArgs },
           secretChecks,
           trustedGrant,
           requestId,

@@ -1,3 +1,4 @@
+import { ProjectFilesPage } from "./files.js";
 import {relayGitHubCallback} from "./repo-authorization.js";
 import { ProjectSecrets } from "./secrets.js";
 import { ProjectRepos } from "./repos.js";
@@ -102,6 +103,7 @@ type Tab =
   | "Planning"
   | "Documentation"
   | "Repos"
+  | "Files"
   | "Members"
   | "Activity"
   | "Secrets";
@@ -518,13 +520,16 @@ function App({
       if (path !== "/") setError("This link is not valid.");
       return;
     }
-    if (!authed && link.kind === "item") {
+    if (!authed && (link.kind === "item" || link.kind === "file")) {
       setLinkLoading(false);
       return;
     }
     setLinkLoading(true);
     (async () => {
-      if (link.kind === "item") {
+      if (link.kind === "file") {
+        await api(`/projects/${link.project}/files/${link.fileId}/versions/${link.versionId}`);
+        if (!cancelled) {setSlug(link.project);setTab("Files");setShowBots(false);}
+      } else if (link.kind === "item") {
         const item = await api<WorkItem>(
           `/projects/${link.project}/items/${link.id}`,
         );
@@ -772,7 +777,7 @@ function App({
   if (
     (linkLoading && !openingItem) ||
     publicDoc ||
-    (linkUnavailable && path.startsWith("/d/"))
+    (linkUnavailable && (path.startsWith("/d/") || path.startsWith("/f/")))
   )
     return (
       <VisitorPage
@@ -904,6 +909,7 @@ function App({
                 "Board",
                 "Planning",
                 "Documentation",
+                "Files",
                 "Repos",
                 ...(role === "Administrator"
                   ? [
@@ -920,6 +926,7 @@ function App({
                 Board: LayoutGrid,
                 Planning: ListTree,
                 Documentation: BookOpen,
+                Files: FolderOpen,
                 Repos: GitBranch,
                 Members: Users,
                 Activity: History,
@@ -1090,7 +1097,7 @@ function App({
               <div className="page-heading">
                 <div>
                   <h1>
-                    {tab === "Secrets"
+                    {tab === "Files" ? "Files" : tab === "Secrets"
                       ? "Secrets"
                       : tab === "Repos"
                         ? "Repositories"
@@ -1108,6 +1115,7 @@ function App({
                 {tab !== "Activity" &&
                   tab !== "Secrets" &&
                   tab !== "Repos" &&
+                  tab !== "Files" &&
                   canWrite &&
                   (loading || (!emptyWork && !emptyGuide)) && (
                     <button
@@ -1702,6 +1710,8 @@ function App({
                     </article>
                   </div>
                 </>
+              ) : tab === "Files" ? (
+                <ProjectFilesPage key={slug} project={slug} role={role!} direct={parseDirectLink(path)?.kind==="file" ? path : undefined} />
               ) : tab === "Secrets" ? (
                 role === "Administrator" &&
                 me?.principal.startsWith("cognito:") ? (

@@ -21,6 +21,15 @@ import {
   useInput,
 } from "../src/shared/secrets.js";
 
+const legacyUse = (input: unknown) => {
+  const a = useInput.parse(input);
+  if (
+    a.operation === "instagram.publish_reel" ||
+    a.operation === "facebook.publish_reel"
+  )
+    throw new Error("Legacy fixture cannot use reel operation");
+  return a;
+};
 const { privateKey, publicKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
   publicKeyEncoding: { type: "spki", format: "pem" },
@@ -95,7 +104,8 @@ function fixture(
         if (optionsArgument.sendFailure) throw new Error(marker);
         const opened = openRequest(queueCiphertext, privateKey);
         assert.deepEqual(opened.request, input);
-        assert.ok(opened.expiresAt - opened.issuedAt <= 8000);
+        const reel=input.operation==="use"&&(input.args.operation==="instagram.publish_reel"||input.args.operation==="facebook.publish_reel");
+        assert.equal(opened.expiresAt-opened.issuedAt,reel?22000:8000);
         tableCiphertext = sealResponse(
           input.requestId,
           opened.responseKey,
@@ -229,7 +239,7 @@ test("DNT principal/grant shape survives encrypted transport, and denied grant n
     grant,
     secretId: randomUUID(),
     operation: "use",
-    args: useInput.parse({
+    args: legacyUse({
       operation: "instagram.read_metrics",
       parameters: { mediaId: "123" },
     }),
@@ -283,7 +293,7 @@ test("DNT value and operation limits match the stricter wire schema", () => {
       parameters: { commentId: "123", message: "synthetic" },
     },
   ]) {
-    const parsed = useInput.parse(args);
+    const parsed = legacyUse(args);
     assert.doesNotThrow(() =>
       authorizeRequest({
         requestId: randomUUID(),
@@ -392,7 +402,7 @@ test("Instagram publish continuation uses the same exact ID across encrypted bro
     secretId: randomUUID(),
     operation: "use",
     grant: { ...grant, allowedOperations: ["instagram.publish"] },
-    args: useInput.parse({
+    args: legacyUse({
       operation: "instagram.publish",
       parameters: {
         imageUrl: "https://example.invalid/fixture.jpg",
@@ -406,7 +416,7 @@ test("Instagram publish continuation uses the same exact ID across encrypted bro
   const resume: VaultRequest = {
     ...start,
     requestId: randomUUID(),
-    args: useInput.parse({
+    args: legacyUse({
       operation: "instagram.publish",
       parameters: { publicationId },
     }),
@@ -513,4 +523,16 @@ test("merge grants require explicit exact target branch list before an encrypted
     sha: "b".repeat(40),
     contentBase64: "c3ludGhldGlj",
   });
+});
+
+test("only exact pinned reel operations receive extended 22s broker envelope and no retry",async()=>{
+  for(const operation of ["instagram.publish_reel","facebook.publish_reel"] as const){
+    const req:VaultRequest={requestId:randomUUID(),project:"FIXTURE",actor:botActor,secretId:randomUUID(),operation:"use",grant:{...grant,allowedOperations:[operation]},args:{operation,parameters:{fileId:randomUUID(),versionId:randomUUID(),caption:"synthetic reel",source:{size:64,sha256:"a".repeat(64),downloadUrl:"https://dnt-data-files.s3.us-east-2.amazonaws.com/objects/FIXTURE/user/file/version?X-Amz-Signature=fake",expiresAt:new Date(Date.now()+900000).toISOString()}}}};
+    const ok=fixture(req,{ok:true,value:{result:{publicationId:req.requestId,status:"pending"}}});
+    assert.deepEqual(await ok.bridge.request(req),{result:{publicationId:req.requestId,status:"pending"}});
+    assert.deepEqual(ok.counts(),{sends:1,reads:1});
+    const ambiguous=fixture(req,{ok:true,value:{result:{publicationId:req.requestId,status:"pending"}}},{sendFailure:true});
+    await assert.rejects(ambiguous.bridge.request(req));
+    assert.deepEqual(ambiguous.counts(),{sends:1,reads:0});
+  }
 });

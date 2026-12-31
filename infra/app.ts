@@ -19,7 +19,7 @@ new ToolingStack(app, "dnt-tooling", config, {
   env: { account: config.account, region: config.region },
   synthesizer: new BootstraplessSynthesizer(),
 });
-const data = new DataStack(app, "dnt-data", props());
+const data = new DataStack(app, "dnt-data", props(), config);
 new CertificateStack(app, "dnt-certificate", config, props("us-east-1"));
 const application = new AppStack(app, "dnt-app", config, data, props());
 iam.PermissionsBoundary.of(application).apply(

@@ -1,3 +1,4 @@
+import { ProjectFiles, type FileStorage } from "./project-files.js";
 import {RepoAuthorization,repoAuthorizationKey} from "./repo-authorization.js";
 import type {RepoAuthorizationBridge} from "./repo-auth-bridge.js";
 import { ProjectSecrets, SecretError } from "./secrets.js";
@@ -180,6 +181,9 @@ export class Service {
     readonly mail?: { domain: string; inboxes: BotInboxes },
     readonly vault?: VaultBridge,
     readonly repoAuthorizationBridge?: RepoAuthorizationBridge,
+    readonly fileStorage?: FileStorage,
+    readonly fileMaxSize?: number,
+    readonly fileQuota?: number,
   ) {}
   async handle(req: Request): Promise<Response> {
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -1683,8 +1687,14 @@ export class Service {
       throw new HttpError(405, "Method not allowed");
     }
     if (project.value.deletedAt) throw new HttpError(404, "Project not found");
+    const projectFiles = new ProjectFiles(this.db, this.fileStorage, this.origin, this.fileMaxSize, this.fileQuota);
+    if (child === "files")
+      return projectFiles.handle(req, project, membership, activeBot, path.slice(3));
     if (child === "secrets")
-      return new ProjectSecrets(this.db, this.vault).handle(
+      return new ProjectSecrets(
+        this.db,this.vault,
+        this.fileStorage ? projectFiles.mintDownload.bind(projectFiles) : undefined,
+      ).handle(
         req,
         project,
         membership,

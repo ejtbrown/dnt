@@ -1,3 +1,4 @@
+import { configuredFiles } from "../api/file-storage.js";
 import { CognitoDirectory } from "../groups/cognito.js";
 import { DynamoStore, S3Blobs } from "../api/aws-store.js";
 import { Service } from "../api/service.js";
@@ -23,6 +24,9 @@ const service = new Service(
   new S3Blobs(process.env.CONTENT_BUCKET!),
   new CognitoDirectory(process.env.COGNITO_POOL_ID!),
   process.env.PUBLIC_ORIGIN!,
+  undefined, undefined, undefined, undefined, undefined, configuredFiles(),
+  process.env.FILE_MAX_BYTES ? Number(process.env.FILE_MAX_BYTES) : undefined,
+  process.env.FILE_PROJECT_QUOTA_BYTES ? Number(process.env.FILE_PROJECT_QUOTA_BYTES) : undefined,
 );
 const handle = createHttpHandler(service, broker);
 export const handler = createGatewayHandler(origin, handle);

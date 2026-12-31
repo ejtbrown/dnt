@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   VaultBridgeError,
   type VaultBridge,
@@ -114,6 +115,36 @@ export class SyntheticVault implements VaultBridge {
           return {
             result: { publicationId: input.requestId, status: "pending" },
           };
+        }
+        if (
+          input.args.operation === "instagram.publish_reel" ||
+          input.args.operation === "facebook.publish_reel"
+        ) {
+          // Never report a synthetic public post. This deterministic pending
+          // receipt exercises continuation without a real account or network.
+          const p = input.args.parameters;
+          const h = createHash("sha256")
+            .update(
+              JSON.stringify([
+                project,
+                input.secretId,
+                input.args.operation,
+                p.fileId,
+                p.versionId,
+              ]),
+            )
+            .digest("hex");
+          const publicationId =
+            h.slice(0, 8) +
+            "-" +
+            h.slice(8, 12) +
+            "-4" +
+            h.slice(13, 16) +
+            "-8" +
+            h.slice(17, 20) +
+            "-" +
+            h.slice(20, 32);
+          return { result: { publicationId, status: "pending" } };
         }
         return { result: { commentId: "123456789" } };
     }
