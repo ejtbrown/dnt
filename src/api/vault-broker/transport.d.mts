@@ -13,6 +13,7 @@ export type GithubUseArgs =
  | {repoId:string;repositoryId:string;operation:"github.merge";parameters:{number:number;expectedHeadSha:string}};
 export type RepositoryGrant = {repoId:string;repositoryId:string;read:boolean;publish:boolean;merge:boolean;mergeBases?:string[]};
 export type Request = {requestId:string;project:string;actor:Actor;grant?:Grant} & (
+ | {operation:"social.account";secretId:string;args:import("../../shared/social-account.js").SocialAction}
  | {operation:"provision"}
  | {operation:"metadata"|"get"|"hard_delete_ready"|"hard_delete";secretId:string}
  | {operation:"put";secretId:string;fields:Record<string,string>;expectedVersion:number}
@@ -23,6 +24,7 @@ export type Request = {requestId:string;project:string;actor:Actor;grant?:Grant}
  | {operation:"github.repository_use";args:GithubUseArgs;repositoryGrant:RepositoryGrant}
 );
 export type Result =
+ | import("../../shared/social-account.js").SocialState
  | {ok:true}
  | {appId:string;appSlug:string;clientId:string;version:number}
  | {appId:string;installationId:string;repositoryId:string;repository:string;permissions:{contents:"read"|"write";pullRequests:"read"|"write"};version:number;authorizedGithubUserId:string}

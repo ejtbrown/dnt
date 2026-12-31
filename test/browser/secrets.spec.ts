@@ -28,6 +28,17 @@ test("project human administrator registers, stores, and explicitly reveals synt
   await expect(page.getByText("Vault version 1")).toBeVisible();
   await expect(page.getByLabel("Field 1 value")).toHaveValue("");
   await expect(page.getByText(marker, { exact: true })).toHaveCount(0);
+  await page.getByText("Reel publishing account", {exact:true}).click();
+  await page.getByLabel("Stored token field name").fill("token");
+  await page.getByRole("button",{name:"Verify identity"}).click();
+  await expect(page.getByText(/Verified Synthetic account/)).toBeVisible();
+  await page.getByRole("button",{name:"Connect verified account"}).click();
+  await expect(page.getByText(/Connected to Synthetic account/)).toBeVisible();
+  await page.getByRole("button",{name:"Check connection"}).click();
+  await expect(page.getByText(/Connected to Synthetic account/)).toBeVisible();
+  page.once("dialog", dialog=>dialog.accept());
+  await page.getByRole("button",{name:"Disconnect account"}).click();
+  await expect(page.getByText("No publishing account connected.")).toBeVisible();
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Reveal values" }).click();
   await expect(page.getByText(marker, { exact: true })).toBeVisible();

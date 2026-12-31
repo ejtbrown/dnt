@@ -62,7 +62,7 @@ export function configuredVaultBridge(
         try {
           const isReel=input.operation==="use"&&
             (input.args.operation==="instagram.publish_reel"||input.args.operation==="facebook.publish_reel");
-          return await (isReel?reelTransport:transport).request(input);
+          return await (isReel || input.operation === "social.account" ? reelTransport : transport).request(input);
         } catch (error) {
           // The application's SecretError handler recognizes its own error
           // type, not the transport's; never propagate raw SDK/provider text.

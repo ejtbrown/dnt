@@ -13,6 +13,7 @@ interface BaseRequest {
   grant?: SecretGrant;
 }
 export type VaultOperation =
+  | { operation: "social.account"; secretId: string; args: import("../shared/social-account.js").SocialAction }
   | { operation: "provision" }
   | {
       operation: "metadata" | "get" | "hard_delete_ready" | "hard_delete";
