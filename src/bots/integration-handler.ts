@@ -13,6 +13,13 @@ import {
 } from "./avatar-drafts.js";
 import { CognitoDirectory } from "../groups/cognito.js";
 import { botRegistry } from "./model.js";
+import {
+  agentBossDirectoryKey,
+  agentBossDirectoryRefresh,
+  agentBossRegistrationsKey,
+  slackAgentCandidates,
+  type AgentBossDirectory,
+} from "./agent-boss-directory.js";
 import { ensureBotMailbox } from "./mail-addresses.js";
 import {
   enrolledBots,
@@ -111,6 +118,81 @@ export async function handler(
         "Bot integration state update failed",
         bot.id,
         error instanceof Error ? error.name : "Error",
+      );
+    }
+  }
+
+  // Reuse the existing users:read scope. Discovery is not an enrollment,
+  // credential change, or grant, and cannot delay revocations above.
+  if (slack && context.getRemainingTimeInMillis() > 155_000) {
+    try {
+      const old = await db.get<AgentBossDirectory>(
+        botRegistry,
+        agentBossDirectoryKey,
+      );
+      if (
+        !old ||
+        old.value.teamId !== slack.teamId ||
+        Date.now() - old.value.checkedAt >= agentBossDirectoryRefresh
+      ) {
+        let token: string | undefined;
+        for (const bot of bots) {
+          if (bot.status !== "ready") continue;
+          const state = await db.get<BotIntegration>(
+            botRegistry,
+            integrationKey(bot.id),
+          );
+          if (
+            state?.value.slack?.teamId !== slack.teamId ||
+            !state.value.slack.userId
+          )
+            continue;
+          const credential = await secrets.readBot(bot.id);
+          if (
+            credential?.teamId === slack.teamId &&
+            credential.appId === state.value.slack.appId &&
+            credential.botToken
+          ) {
+            token = credential.botToken;
+            break;
+          }
+        }
+        // A workspace may already have a manager installation but no DNT bots.
+        const directoryToken = token ?? (await secrets.manager())?.userToken;
+        if (directoryToken) {
+          const registrations = await db.get<unknown>(
+            botRegistry,
+            agentBossRegistrationsKey,
+          );
+          const members = await slack.listWorkspaceMembers(directoryToken);
+          const candidates = slackAgentCandidates(
+            slack.teamId,
+            members,
+            registrations?.value,
+          );
+          await db.commit([
+            {
+              row: {
+                pk: botRegistry,
+                sk: agentBossDirectoryKey,
+                version: (old?.version ?? 0) + 1,
+                value: {
+                  teamId: slack.teamId,
+                  checkedAt: Date.now(),
+                  candidates,
+                },
+              },
+              expected: old?.version ?? null,
+            },
+          ]);
+        }
+      }
+    } catch (error) {
+      console.error(
+        "Slack agent directory refresh failed",
+        error instanceof IntegrationError
+          ? error.message
+          : "Directory unavailable",
       );
     }
   }

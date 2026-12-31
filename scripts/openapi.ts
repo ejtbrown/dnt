@@ -2,7 +2,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { repoInput, repoPatch } from "../src/shared/repos.js";
 import { slackChannelsInput } from "../src/bots/integrations.js";
-import { botInput, botPatch, botGrantInput } from "../src/bots/model.js";
+import {
+  agentBossInput,
+  botInput,
+  botPatch,
+  botGrantInput,
+} from "../src/bots/model.js";
 import {
   docInput,
   commentInput,
@@ -227,6 +232,10 @@ const schemas: Record<string, unknown> = {
     },
     ["items", "addresses"],
   ),
+  AgentBossCandidatePage: object({
+    available: { type: "boolean" },
+    items: { type: "array", items: z.toJSONSchema(agentBossInput) },
+  }),
   BotInput: z.toJSONSchema(botInput),
   BotAvatar: object({
     image: avatarImage,
@@ -661,6 +670,14 @@ function route(
     limit.schema.maximum = 60;
     limit.schema.default = operationId === "listBotBossCandidates" ? 25 : 60;
   }
+  if (operationId === "listAgentBossCandidates")
+    parameters.push({
+      name: "bot",
+      in: "query",
+      schema: { type: "string", format: "uuid" },
+      description:
+        "Exclude the target bot itself and candidates from other workspaces.",
+    });
   if (operationId === "listProjects")
     parameters.push({
       name: "includeDeleted",
@@ -1185,6 +1202,13 @@ route(
   "DirectoryUserPage",
   undefined,
   { paginated: true },
+);
+route(
+  "/bots/agent-boss-candidates",
+  "get",
+  "listAgentBossCandidates",
+  "List current verified Slack agent identities for administrators; discovering an identity does not grant it access",
+  "AgentBossCandidatePage",
 );
 route(
   "/bots/self",

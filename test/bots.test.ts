@@ -17,6 +17,10 @@ import {
   runnerRoleArn,
   type Bot,
 } from "../src/bots/model.js";
+import {
+  agentBossDirectoryKey,
+  agentBossDirectoryLifetime,
+} from "../src/bots/agent-boss-directory.js";
 import { synchronizeBot, type BotRoles } from "../src/bots/sync.js";
 import { MemoryDirectory } from "../src/groups/memory.js";
 import {
@@ -119,6 +123,41 @@ test("agent bosses are exact Slack identities chosen only by a DNT administrator
     bosses: [boss],
     agentBosses: [chat, jarvis],
   };
+  const directoryRow = {
+    pk: botRegistry,
+    sk: agentBossDirectoryKey,
+    version: 1,
+    value: {
+      teamId: chat.teamId,
+      checkedAt: Date.now(),
+      candidates: [chat, jarvis],
+    },
+  };
+  await db.commit([{ row: directoryRow, expected: null }]);
+  const candidates = await request("GET", "/bots/agent-boss-candidates");
+  assert.deepEqual(candidates.body, { available: true, items: [chat, jarvis] });
+  assert.equal(
+    (
+      await request(
+        "GET",
+        "/bots/agent-boss-candidates",
+        undefined,
+        undefined,
+        boss,
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await request("POST", "/bots", {
+        ...input,
+        agentBosses: [{ ...chat, userId: "U123456789" }],
+      })
+    ).status,
+    400,
+  );
+
   for (const agentBosses of [
     [{ ...chat, appId: "*" }],
     [{ ...chat, teamId: "T" }],
@@ -209,6 +248,35 @@ test("agent bosses are exact Slack identities chosen only by a DNT administrator
     named.body.agentBosses,
     [jarvis],
     "human profile edits preserve agent grants",
+  );
+  // A stale directory blocks new grants, but not preserving or removing existing grants.
+  await db.commit([
+    {
+      row: {
+        ...directoryRow,
+        version: 2,
+        value: {
+          ...directoryRow.value,
+          checkedAt: Date.now() - agentBossDirectoryLifetime,
+        },
+      },
+      expected: 1,
+    },
+  ]);
+  assert.deepEqual((await request("GET", "/bots/agent-boss-candidates")).body, {
+    available: false,
+    items: [],
+  });
+  assert.equal(
+    (
+      await request(
+        "PATCH",
+        url,
+        { agentBosses: [chat, jarvis] },
+        named.body.version,
+      )
+    ).status,
+    409,
   );
   const cleared = await request(
     "PATCH",
