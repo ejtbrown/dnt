@@ -600,24 +600,8 @@ h1{font-size:2rem}code{overflow-wrap:anywhere}.brand{display:block;width:300px;m
     }
     return fail("invalid_grant", "refresh_invalid");
   }
-  async authenticate(token: string): Promise<Identity | undefined> {
-    if (!/^dnta_[A-Za-z0-9_-]{43}$/.test(token)) return;
-    const row = await this.get<Token>("ACCESS", token);
-    if (!row || row.value.resource !== this.resource) return;
-    const grant = await this.get<Grant>("GRANT", row.value.grant);
-    if (
-      !grant ||
-      grant.value.revoked ||
-      grant.value.resource !== this.resource ||
-      grant.value.clientId !== row.value.clientId ||
-      row.value.scopes.some((s) => !grant.value.scopes.includes(s))
-    )
-      return;
-    return {
-      principal: grant.value.identity.principal,
-      profile: grant.value.identity.profile,
-      scopes: row.value.scopes,
-    };
+  async authenticate(token:string){
+    return authenticateAccess(this.db,this.origin,token);
   }
   async revoke(form: URLSearchParams) {
     const client = await this.clients.resolve(required(form, "client_id"));
@@ -686,3 +670,30 @@ h1{font-size:2rem}code{overflow-wrap:anywhere}.brand{display:block;width:300px;m
     }
   }
 }
+
+export async function authenticateAccess(db: Pick<Store,"get">, origin:string,token:string):Promise<Identity|undefined>{
+  const resource=origin+"/mcp";
+  async function get<T extends Timed>(kind:string,value:string) {
+    if(!value || value.length>2048)return;
+    const row=await db.get<T>("OAUTH#"+kind+"#"+hash(value),"VALUE");
+    return row && row.value.expiresAt>now()?row:undefined;
+  }
+    if (!/^dnta_[A-Za-z0-9_-]{43}$/.test(token)) return;
+    const row = await get<Token>("ACCESS", token);
+    if (!row || row.value.resource !== resource) return;
+    const grant = await get<Grant>("GRANT", row.value.grant);
+    if (
+      !grant ||
+      grant.value.revoked ||
+      grant.value.resource !== resource ||
+      grant.value.clientId !== row.value.clientId ||
+      row.value.scopes.some((s) => !grant.value.scopes.includes(s))
+    )
+      return;
+    return {
+      secretAgent: "oauth-" + createHash("sha256").update(JSON.stringify(["dnt-agent-v1", row.value.grant, row.value.clientId, grant.value.identity.principal])).digest("hex"),
+      principal: grant.value.identity.principal,
+      profile: grant.value.identity.profile,
+      scopes: row.value.scopes,
+    };
+  }

@@ -1,3 +1,4 @@
+import { secretFieldsInput, useInput } from "../shared/secrets.js";
 import { uploadInput, renameInput } from "../shared/files.js";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -24,6 +25,7 @@ import {
 } from "../shared/model.js";
 
 export interface Identity {
+  secretAgent?: string;
   principal: string;
   scopes: string[];
   profile: { id: string; name?: string; email?: string };
@@ -104,6 +106,17 @@ interface Operation {
 const fileId = z.uuid(), fileVersionId = z.uuid();
 const fileRoot=(a:any)=>projectPath(a)+"/files"+(a.fileId?"/"+e(a.fileId):"");
 const fileVersion=(a:any)=>fileRoot(a)+"/versions/"+e(a.versionId);
+const agentSecretPath = (a:any) => projectPath(a) + "/secrets/" + e(a.secretId);
+const secretRef = {project,secretId:z.uuid()};
+export const secretOperations: Operation[] = [
+  {name:"enroll_secret_agent",operationId:"enrollSecretAgent",method:"POST",description:"Register this OAuth login as a candidate for project secret grants. Compare the returned fingerprint in the web admin UI. Grants no access.",schema:z.object({project,label:z.string().regex(/^[A-Za-z0-9 ._-]{1,40}$/)}).strict(),path:a=>projectPath(a)+"/secrets/enroll",body:a=>({label:a.label})},
+  {name:"list_granted_secrets",operationId:"listGrantedSecrets",method:"GET",description:"List IDs and names explicitly granted to this OAuth login. No secret values.",schema:z.object({project,...pagination}).strict(),path:a=>projectPath(a)+"/secrets/granted"},
+  {name:"get_granted_secret_metadata",operationId:"getGrantedSecretMetadata",method:"GET",description:"Get the version of a granted secret without its value.",schema:z.object(secretRef).strict(),path:agentSecretPath},
+  {name:"reveal_granted_secret",operationId:"revealGrantedSecret",method:"POST",description:"Returns raw credentials into the caller context. Requires explicit Read and model visibility. Never use for tool-only grants.",schema:z.object(secretRef).strict(),path:a=>agentSecretPath(a)+"/value/reveal"},
+  {name:"write_granted_secret",operationId:"writeGrantedSecret",method:"PUT",description:"Replace the complete field map with an explicit write grant. Use trusted local stdin for sensitive input.",schema:z.object({...secretRef,expectedVersion:z.number().int().nonnegative(),fields:secretFieldsInput.shape.fields}).strict(),path:a=>agentSecretPath(a)+"/value",body:a=>({fields:a.fields})},
+  {name:"use_granted_secret",operationId:"useGrantedSecret",method:"POST",description:"Run an explicitly allowed provider operation. Never returns the credential. Do not automatically retry.",schema:z.object({...secretRef,request:useInput}).strict(),path:a=>agentSecretPath(a)+"/use",body:a=>a.request},
+
+];
 export const operations: Operation[] = [
   {name:"list_deleted_files",operationId:"listDeletedFiles",method:"GET",description:"List authorized deleted files retained for recovery.",schema:z.object({project,...pagination}).strict(),path:a=>projectPath(a)+"/files/trash"},
   {name:"restore_project_file",operationId:"restoreProjectFile",method:"POST",description:"Restore a deleted file if its original path is free and permanent deletion has not started.",schema:z.object({project,fileId,expectedVersion}).strict(),path:a=>fileRoot(a)+"/restore"},
@@ -749,7 +762,7 @@ export function createMcpServer(
       maxToolInputElements: 1000,
     },
   );
-  for (const op of operations) {
+  for (const op of [...operations,...secretOperations]) {
     const read = op.method === "GET" || op.name === "download_file_version";
     const scopes = read ? ["dnt:read"] : ["dnt:read", "dnt:write"];
     server.registerTool(
@@ -767,12 +780,12 @@ export function createMcpServer(
           readOnlyHint: read,
           destructiveHint:
             !read && (op.method !== "POST" || op.name === "set_member" || op.name==="purge_project_file"),
-          idempotentHint: true,
-          openWorldHint: false,
+          idempotentHint: op.name !== "use_granted_secret",
+          openWorldHint: op.name === "use_granted_secret",
         },
         _meta: {
           securitySchemes: [{ type: "oauth2", scopes }],
-          "dnt/operationId": op.operationId,
+          ...(secretOperations.includes(op)?{"dnt/oauthOnly":true}:{"dnt/operationId": op.operationId}),
         },
       },
       async (a: any) => {
@@ -782,6 +795,7 @@ export function createMcpServer(
           await service.handle({
             principal: identity!.principal,
             ...actor(identity!, a.agentName),
+            secretAgent: identity!.secretAgent,
             method: op.method,
             path: `/api/v1${op.path(a)}`,
             body: op.body?.(a),
@@ -789,7 +803,7 @@ export function createMcpServer(
               ...(a.idempotencyKey
                 ? { "idempotency-key": a.idempotencyKey }
                 : {}),
-              ...(a.expectedVersion
+              ...(a.expectedVersion !== undefined
                 ? { "if-match": `"${a.expectedVersion}"` }
                 : {}),
             },

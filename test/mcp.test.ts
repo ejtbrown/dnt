@@ -14,7 +14,7 @@ import {
   origin,
   type Fixture,
 } from "./mcp-fixtures.js";
-import { operations } from "../src/mcp/tools.js";
+import { operations,secretOperations } from "../src/mcp/tools.js";
 async function connect(f: Fixture, access?: string) {
   const client = new Client({ name: "dnt-tests", version: "1.0" });
   const transport = new StreamableHTTPClientTransport(
@@ -49,7 +49,7 @@ test("official MCP client initializes stateless HTTP, discovers complete typed t
     client = await connect(f);
   try {
     const tools = (await client.listTools()).tools;
-    assert.equal(tools.length, operations.length + 2);
+    assert.equal(tools.length, operations.length + secretOperations.length + 2);
     const openapi = JSON.parse(readFileSync("public/openapi.json", "utf8"));
     const expected = Object.values(openapi.paths)
       .flatMap((methods: any) =>
@@ -70,7 +70,7 @@ test("official MCP client initializes stateless HTTP, discovers complete typed t
       assert.equal(tool.inputSchema.type, "object");
       assert.equal(tool.inputSchema.additionalProperties, false);
       assert.ok(tool.outputSchema);
-      assert.equal(tool.annotations?.openWorldHint, false);
+      assert.equal(tool.annotations?.openWorldHint, tool.name==="use_granted_secret");
       assert.ok(tool._meta?.securitySchemes);
     }
     assert.equal(

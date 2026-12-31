@@ -551,6 +551,11 @@ export class AppStack extends Stack {
     // Reuse the exact deployment-authorized minute rule. The dedicated worker
     // gates its own work to 15-minute intervals; the existing target is unchanged.
     integrationSchedule.addTarget(new eventTargets.LambdaFunction(fileGc,{retryAttempts:0,maxEventAge:Duration.minutes(1)}));
+    fn.addEnvironment("OAUTH_TABLE",data.oauth.tableName);
+    fn.addToRolePolicy(new iam.PolicyStatement({
+      actions:["dynamodb:GetItem"],resources:[data.oauth.tableArn],
+      conditions:{"ForAllValues:StringLike":{"dynamodb:LeadingKeys":["OAUTH#ACCESS#*","OAUTH#GRANT#*"]}}
+    }));
     const mcpIntegration = new HttpLambdaIntegration("McpService", mcp);
     const mcpRoutes = [
       "/mcp",
@@ -560,7 +565,7 @@ export class AppStack extends Stack {
       api.addRoutes({
         path,
         methods: [apigw.HttpMethod.ANY],
-        integration: mcpIntegration,
+        integration: path === "/mcp" ? integration : mcpIntegration,
       }),
     );
     const accessLogs = new logs.LogGroup(this, "AccessLogs", {

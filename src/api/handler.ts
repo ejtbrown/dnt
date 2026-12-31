@@ -1,3 +1,6 @@
+import {authenticateAccess} from "../mcp/oauth.js";
+import {createHttpHandler} from "../mcp/http.js";
+import {createGatewayHandler} from "../mcp/telemetry.js";
 import { configuredFiles } from "./file-storage.js";
 import {
   botKey,
@@ -41,7 +44,15 @@ const service = new Service(
   process.env.FILE_MAX_BYTES ? Number(process.env.FILE_MAX_BYTES) : undefined,
   process.env.FILE_PROJECT_QUOTA_BYTES ? Number(process.env.FILE_PROJECT_QUOTA_BYTES) : undefined,
 );
+// Only the existing API role may produce encrypted Vault requests.
+const origin=process.env.PUBLIC_ORIGIN!;
+const mcpHandler=createGatewayHandler(origin, createHttpHandler(service,{
+  origin,
+  authenticate: token => authenticateAccess(new DynamoStore(process.env.OAUTH_TABLE!),origin,token),
+  handle: async()=>new Response(null,{status:404}),
+}));
 export async function handler(event: any) {
+  if(event.rawPath==="/mcp")return mcpHandler(event);
   const headers = {
     "content-type": "application/json",
     "cache-control": "no-store",

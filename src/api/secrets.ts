@@ -50,6 +50,9 @@ export class SecretError extends Error {
     super(message);
   }
 }
+const oauthId = /^oauth-[a-f0-9]{64}$/;
+type Enrollment = {principal:string; label:string; epoch:string};
+const enrollmentKey = (id:string) => "SECRET_AGENT#"+id;
 type StoredGrant = SecretGrant & { botId: string; membershipEpoch: string };
 type Catalog = Omit<SecretCatalog, "grants"> & { grants: StoredGrant[] };
 const catalogKey = (id: string) => `SECRET#${id}`;
@@ -132,7 +135,9 @@ export class ProjectSecrets {
       req.origin === "agent" &&
       bot.value.status === "ready" &&
       req.principal === `iam:${bot.value.roleArn}`;
-    if (!humanAdmin && !enrolledBot)
+    const oauth = req.origin==="mcp" && req.path.startsWith("/api/v1/") &&
+      req.principal.startsWith("cognito:") && !bot && req.secretAgent && oauthId.test(req.secretAgent) ? req.secretAgent : undefined;
+    if (!humanAdmin && !enrolledBot && !oauth)
       throw new SecretError(403, "Secret permission required");
     // A production install with no authenticated bridge must not pretend to be online.
     if (!this.bridge)
@@ -147,7 +152,7 @@ export class ProjectSecrets {
         membership,
         enrolledBot ? bot : undefined,
         humanAdmin,
-        parts,
+        parts, oauth,
       );
     } catch (error) {
       // Do not let the generic service transaction retry an external Vault write.
@@ -186,14 +191,14 @@ export class ProjectSecrets {
     membership: Row<Membership>,
     bot: Row<Bot> | undefined,
     humanAdmin: boolean,
-    parts: string[],
+    parts: string[], oauth?:string,
   ) {
     const slug = project.value.slug;
     const [id, action, botId, extra] = parts;
     if (extra) throw new SecretError(404, "Secret route not found");
     const actor: VaultActor = {
-      principal: req.principal,
-      kind: bot ? "bot" : "user",
+      principal: oauth ?? req.principal,
+      kind: bot || oauth ? "bot" : "user",
       project: slug,
       role:
         membership.value.role === "Administrator"
@@ -224,6 +229,7 @@ export class ProjectSecrets {
             at,
             operation,
             principal: req.principal,
+            ...(oauth ? {agent:oauth}:{}),
             ...(secretId ? { secretId } : {}),
             ...(targetBot ? { botId: targetBot } : {}),
           },
@@ -258,6 +264,26 @@ export class ProjectSecrets {
       return await this.bridge!.request(payload);
     };
 
+    if (oauth) {
+      const sk=enrollmentKey(oauth);
+      const enrolled=await this.db.get<Enrollment>(project.pk,sk);
+      const current=enrolled && enrolled.value.principal===req.principal && enrolled.value.epoch===epoch(membership.value);
+      if (id==="enroll" && !action && req.method==="POST") {
+        const {label}=parsed(z.strictObject({label:z.string().regex(/^[A-Za-z0-9 ._-]{1,40}$/)}),req.body);
+        if(current && enrolled.value.label!==label) throw new SecretError(409,"Login already registered with a different label");
+        if(!current) await this.db.commit([{row:{pk:project.pk,sk,version:(enrolled?.version??0)+1,value:{principal:req.principal,label,epoch:epoch(membership.value)}},expected:enrolled?.version??null},audit("agent.enroll")],checks);
+        return safe({id:oauth,label});
+      }
+      if(!current)throw new SecretError(403,"Enroll this login first");
+      checks.push(check(enrolled));
+      if(id==="granted" && !action && req.method==="GET"){
+        const cursor=req.query?.cursor;
+        if(cursor && !/^SECRET#[a-f0-9-]{36}$/.test(cursor))throw new SecretError(400,"Invalid cursor");
+        const page=await this.db.query<Catalog>(project.pk,"SECRET#",50,cursor);
+        return safe({items:page.rows.flatMap(({value:v})=>!v.deletionPending && v.project===slug &&
+          v.grants.some(g=>g.botId===oauth && g.membershipEpoch===epoch(membership.value))?[{id:v.id,name:v.name}]:[]),nextCursor:page.next});
+      }
+    }
     if (!id && req.method === "GET") {
       requireAdmin();
       const limit = Number(req.query?.limit ?? "50");
@@ -306,6 +332,15 @@ export class ProjectSecrets {
         }
         after = page.next;
       } while (after);
+      do {
+        const page=await this.db.query<Enrollment>(project.pk,"SECRET_AGENT#",100,after);
+        for(const row of page.rows){
+          const id=row.sk.slice("SECRET_AGENT#".length);
+          if(oauthId.test(id) && await this.enrollmentMember(project.pk,row.value))
+            result.push({id,name:"OAuth · "+row.value.label+" · "+row.value.principal+" · "+id});
+        }
+        after=page.next;
+      }while(after);
       return safe({ items: result });
     }
     if (id === "provision" && !action && req.method === "POST") {
@@ -449,10 +484,10 @@ export class ProjectSecrets {
       );
       return safe({ ok: true });
     }
-    const grant = bot
+    const grant = bot || oauth
       ? secret.value.grants.find(
           (g) =>
-            g.botId === bot.value.id &&
+            g.botId === (oauth ?? bot?.value.id) &&
             g.membershipEpoch === epoch(membership.value),
         )
       : undefined;
@@ -461,7 +496,7 @@ export class ProjectSecrets {
       ((grant.read && grant.modelReadable) ||
         grant.write ||
         (grant.use && grant.allowedOperations.length));
-    if (bot && !permission)
+    if ((bot || oauth) && !permission)
       throw new SecretError(403, "Secret permission required");
     const trustedGrant = grant
       ? {
@@ -527,19 +562,20 @@ export class ProjectSecrets {
     }
     if (action === "grants" && botId && req.method === "PUT") {
       requireAdmin();
-      parsed(secretIdSchema, botId);
+      if(!oauthId.test(botId))parsed(secretIdSchema, botId);
       const version = expected(req, 1);
       if (version !== secret.version)
         throw new SecretError(412, "Catalog version changed");
       const permissions = parsed(secretGrantInput, req.body);
-      const target = await this.db.get<Bot>(botRegistry, botKey(botId));
-      const member =
+      const agent=oauthId.test(botId)?await this.db.get<Enrollment>(project.pk,enrollmentKey(botId)):undefined;
+      const target = agent?undefined:await this.db.get<Bot>(botRegistry, botKey(botId));
+      const member = agent?await this.enrollmentMember(project.pk,agent.value):
         target &&
         (await this.db.get<Membership>(
           `PRINCIPAL#iam:${target.value.roleArn}`,
           project.pk,
         ));
-      const active =
+      const active = agent?!!member:
         target?.value.status === "ready" &&
         member &&
         member.value.project === slug &&
@@ -575,7 +611,7 @@ export class ProjectSecrets {
           },
           audit(remove ? "grant.revoked" : "grant.updated", id, botId),
         ],
-        [...checks, ...(!remove ? [check(target!), check(member!)] : [])],
+        [...checks, ...(!remove ? [check((agent??target)!), ...(member?.pk===membership.pk && member.sk===membership.sk?[]:[check(member!)])] : [])],
       );
       return safe(await this.present(value), 200, value.version);
     }
@@ -628,7 +664,7 @@ export class ProjectSecrets {
       return safe(metadata, 200, metadata.version);
     }
     if (action === "use" && !botId && req.method === "POST") {
-      if (!bot || !grant?.use)
+      if ((!bot && !oauth) || !grant?.use)
         throw new SecretError(
           403,
           "Tool-only secret use requires an enrolled bot grant",
@@ -741,9 +777,19 @@ export class ProjectSecrets {
     throw new SecretError(405, "Unsupported secret operation");
   }
 
+  private async enrollmentMember(pk:string,enrollment:Enrollment){
+    const m=await this.db.get<Membership>("PRINCIPAL#"+enrollment.principal,pk);
+    return m && m.value.principal===enrollment.principal && epoch(m.value)===enrollment.epoch ? m:undefined;
+  }
+
   private async present(value: Catalog): Promise<SecretCatalog> {
     const grants = await Promise.all(
       value.grants.map(async (g) => {
+        if(oauthId.test(g.botId)){
+          const row=await this.db.get<Enrollment>("PROJECT#"+value.project,enrollmentKey(g.botId));
+          const {membershipEpoch,...grant}=g;
+          return {...grant,active:!!(row && row.value.epoch===membershipEpoch && await this.enrollmentMember(row.pk,row.value))};
+        }
         const bot = await this.db.get<Bot>(botRegistry, botKey(g.botId));
         const member =
           bot &&

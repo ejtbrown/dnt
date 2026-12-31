@@ -1,0 +1,6 @@
+--- a/src/protocol.mjs
++++ b/src/protocol.mjs
+@@ -15,2 +15,2 @@
+-const BOT_PRINCIPAL = /^iam:arn:aws:iam::\d{12}:role\/[^\s#]+$/;
++const BOT_PRINCIPAL = /^(?:oauth-[a-f0-9]{64}|iam:arn:aws:iam::\d{12}:role\/[^\s#]+)$/;
+ const HUMAN_PRINCIPAL = /^cognito:[^\s#]+$/;

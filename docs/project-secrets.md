@@ -4,7 +4,7 @@ Project Secrets is an administrator-only web workspace for managing a project’
 
 ## Authorization
 
-- A human Cognito web-session project Administrator may register and edit catalog metadata, explicitly reveal values, rotate complete field maps, soft-delete current versions and configure bot grants. Human OAuth MCP sessions and arbitrary IAM identities are not granted access.
+- A human Cognito web-session project Administrator may register and edit catalog metadata, explicitly reveal values, rotate complete field maps, soft-delete current versions and configure bot grants. OAuth sessions never inherit administrator access. Arbitrary IAM identities have no access.
 - Bot access requires the authenticated managed IAM role, ready bot registry status, project membership and a per-secret grant. Project membership alone grants nothing. Bots cannot edit grants or provision mounts. Removing and then re-enrolling a bot intentionally invalidates existing grants by changing the membership epoch.
 - Read and model visibility must both be enabled before a raw credential can be returned by the bot API. Write-only never implies Read. Tool-only Use requires an explicit operation allowlist. The bridge independently validates the trusted actor and grant and provides narrow typed results. Raw visibility is an exceptional explicit administrative choice; tools should ordinarily never receive a credential into the model context.
 - Names, descriptions and field names are not secret metadata. For credential material use value fields only. The interface does not automatically fetch values and the explicit reveal is cleared on hide, navigation or after 30 seconds. Values are never session drafts.
@@ -77,3 +77,14 @@ On the Vault host, stage a copy of the installed broker source and its tests. Fr
 Run `bash infra/vault-worker/enable-hard-delete.sh PROJECT [PROJECT ...]` from an authenticated Vault operator shell for the enrolled projects. Include this step when provisioning new project policies. The script preserves existing policy text and adds metadata deletion for hexadecimal-leading key names. The worker independently restricts the operation to a UUID. Internal marker, GitHub and Instagram keys use reserved underscore prefixes.
 
 Verify with a newly registered disposable entry containing two synthetic versions. Soft-delete the current version and confirm that the entry remains. Reopen the dialog and permanently delete the entry. Confirm the catalog lookup returns 404 and the exact KV metadata path is absent. Use a new UUID for each check.
+
+## OAuth agents
+
+Each OAuth grant has a server-derived fingerprint. Refresh preserves it. A new login or device creates another identity. A copied login cache shares its identity. Never copy it across machines.
+
+1. In ChatGPT call enroll_secret_agent with the project and a label. In the current CLI use `dnt secrets enroll --project PT --label mac-dev` on each device with its own label.
+2. As a web administrator reload Secrets. Compare the entire fingerprint returned by enrollment with the dropdown. Labels are self-reported. All permissions default off.
+3. Select a secret and save only the necessary permissions. Use gives access only to explicitly listed provider operations. Raw read including CLI exec requires Read AND model visibility. Any program run with this permission can disclose every field. Write permits replacing all fields with an expected version. Never send real values through chat or shell arguments.
+4. Verify with list_granted_secrets and get_granted_secret_metadata. Turn all permissions off to revoke a grant. OAuth revocation disables that login. A stale enrollment entry alone cannot authenticate.
+
+The API Lambda handles /mcp, checking access and grant records with GetItem. OAuth issuance and refresh stay on the OAuth Lambda. Neither the OAuth login nor an agent label confers human secret administration. The worker treats oauth- fingerprints as grant-bound bots. Apply infra/vault-worker/oauth-agents.patch to the staged worker, test, and restart through the existing worker service. Older workers reject this principal. Do not enable grants until the deployed worker has been verified.
