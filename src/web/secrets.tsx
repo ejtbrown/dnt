@@ -712,9 +712,9 @@ function SecretEditor({
           });
         }}
       >
-        <h3>Bot permissions</h3>
+        <h3>Bot permissions and OAuth agents</h3>
         <p className="muted">
-          Default deny. A bot must remain enrolled in this project. Raw/model
+          Default deny. Verify the OAuth fingerprint against the enrolling device. Labels are self-reported. Raw access allows arbitrary processes to read the entire secret. Raw/model
           access is separately explicit; Use only permits the selected typed
           actions. Turn every permission off to revoke.
         </p>
@@ -748,13 +748,13 @@ function SecretEditor({
           </ul>
         )}
         <label>
-          Bot
+          Bot or OAuth login
           <select
             required
             value={botId}
             onChange={(e) => setBot(e.target.value)}
           >
-            <option value="">Select project bot</option>
+            <option value="">Select project bot or OAuth login</option>
             {bots.map((bot) => (
               <option key={bot.id} value={bot.id}>
                 {bot.name}

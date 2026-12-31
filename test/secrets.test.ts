@@ -91,7 +91,7 @@ async function setup(bridge?: VaultBridge) {
   );
   const id = randomUUID(),
     path = `/projects/WORK/secrets/${id}`;
-  return { call, db, blobs, bot, principal, id, path };
+  return { service, call, db, blobs, bot, principal, id, path };
 }
 test("secret catalog is restricted to human administrators, fails closed, never grants by project Maintainer role", async () => {
   const { call, principal } = await setup(new SyntheticVault());
@@ -916,4 +916,29 @@ test("Reel use requires an explicit platform grant and role-checked exact versio
   leak = true;
   await assert.rejects(request("instagram.publish_reel"), { status: 502 });
   assert.equal(dispatched, 2);
+});
+
+test("OAuth grants isolate two sessions of the same member and remain revocable",async()=>{
+  const {service,call,path,id}=await setup(new SyntheticVault());
+  const root="/projects/WORK/secrets";
+  const a="oauth-"+"a".repeat(64), b="oauth-"+"b".repeat(64);
+  const send=(secretAgent:string,tail:string,body?:unknown,method="POST")=>service.handle({
+    method,path:"/api/v1"+root+tail,body,principal:admin,origin:"mcp",secretAgent,headers:{}});
+  assert.equal((await call("POST",root+"/provision")).status,200);
+  assert.equal((await call("POST",root,{id,name:"fixture"})).status,201);
+  assert.equal((await call("PUT",path+"/value",{fields:{token:marker}},0)).status,200);
+  for(const login of [a,b]){
+    assert.equal((await send(login,"/enroll",{label:"Codex"})).status,200);
+    assert.equal((await send(login,"/"+id+"/value/reveal")).status,403);
+  }
+  const url=path+"/grants/"+a;
+  assert.equal((await call("PUT",url,{...noSecretGrant(),read:true},1)).status,200);
+  assert.equal((await send(a,"/"+id+"/value/reveal")).status,403);
+  assert.equal((await call("PUT",url,{...noSecretGrant(),read:true,modelReadable:true},2)).status,200);
+  assert.equal((await send(a,"/"+id+"/value/reveal")).body.fields.token,marker);
+  assert.equal((await send(b,"/"+id+"/value/reveal")).status,403);
+  assert.equal((await send(b,"/granted",undefined,"GET")).body.items.length,0);
+  assert.equal((await send(a,"/"+id+"/value",{},"PUT")).status,403);
+  assert.equal((await call("PUT",url,noSecretGrant(),3)).status,200);
+  assert.equal((await send(a,"/"+id+"/value/reveal")).status,403);
 });

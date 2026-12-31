@@ -12,6 +12,7 @@ import pathlib
 import re
 import secrets
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -25,7 +26,7 @@ RESOURCE = ORIGIN + "/mcp"
 CLIENT = ORIGIN + "/dnt-cli-client.json"
 REDIRECT = "http://127.0.0.1:41239/callback"
 PROTOCOL = "2025-11-25"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 TIMEOUT = 60
 TOKEN_RE = re.compile(r"dnt[ar]_[A-Za-z0-9_-]{43}\Z")
 
@@ -427,6 +428,39 @@ def invoke(name, arguments, agent, credentials):
         return value
     return result
 
+def secret_exec(opts, cred):
+    command = opts.argv[1:] if opts.argv[:1] == ["--"] else opts.argv
+    if not command:
+        raise CliError("Specify a trusted executable after --.")
+    matches = []
+    args = {"project": opts.project}
+    seen = set()
+    while True:
+        page = invoke("list_granted_secrets", args, opts.agent, cred)
+        matches.extend(x["id"] for x in page["items"] if
+                       (x["id"] == opts.secret or x["name"] == opts.secret))
+        cursor = page.get("nextCursor")
+        if not cursor:
+            break
+        if cursor in seen:
+            raise CliError("Invalid pagination.")
+        seen.add(cursor)
+        args["cursor"] = cursor
+    if len(matches) != 1:
+        raise CliError("Expected one granted secret. Use a unique name or UUID.")
+    data = invoke("reveal_granted_secret", {"project": opts.project, "secretId": matches[0]},
+                  opts.agent, cred)
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("DNT_SECRET_")}
+    for key, value in data["fields"].items():
+        name = "DNT_SECRET_" + re.sub("[^A-Z0-9_]", "_", key.upper())
+        if name in env or not isinstance(value, str) or not value or "\x00" in value:
+            raise CliError("Invalid or colliding secret fields.")
+        env[name] = value
+    if not data["fields"]:
+        raise CliError("No fields available.")
+    return subprocess.run(command, env=env, shell=False, check=False).returncode
+
+
 def options():
     parser = argparse.ArgumentParser(prog="dnt", description="DNT CLI using the authenticated user's OAuth grant. Outputs JSON.")
     parser.add_argument("--version", action="version", version=VERSION)
@@ -446,13 +480,28 @@ def options():
     args.add_argument("--file", help="Path to a JSON file or '-' for stdin")
     call.add_argument("--agent", default=os.environ.get("DNT_AGENT_NAME", "Codex"),
                       help="Write attribution label (default Codex)")
+    secret = sub.add_parser("secrets")
+    actions = secret.add_subparsers(dest="action", required=True)
+    for name in ("enroll", "exec"):
+        action = actions.add_parser(name)
+        action.add_argument("--project", required=True)
+        action.add_argument("--agent", default="Codex")
+        if name == "enroll":
+            action.add_argument("--label", required=True)
+        else:
+            action.add_argument("--secret", required=True)
+            action.add_argument("argv", nargs=argparse.REMAINDER)
     return parser
 
 def main(argv=None):
     try:
         opts = options().parse_args(argv)
         cred = Credentials()
-        if opts.command == "login":
+        if opts.command == "secrets":
+            if opts.action == "exec":
+                return secret_exec(opts, cred)
+            result = invoke("enroll_secret_agent", {"project": opts.project, "label": opts.label}, opts.agent, cred)
+        elif opts.command == "login":
             result = cred.login(opts.no_browser, opts.read_only)
         elif opts.command == "logout":
             result = cred.logout()

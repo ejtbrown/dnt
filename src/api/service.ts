@@ -128,6 +128,7 @@ export interface Request {
   // Trusted adapter context, never copied from HTTP headers or request bodies.
   userName?: string;
   agentName?: string;
+  secretAgent?: string;
   origin?: "web" | "mcp" | "agent";
   // Signed Cognito session identifier from trusted API adapter; never caller-provided.
   sessionId?: string;
@@ -1898,7 +1899,7 @@ export class Service {
               ? { name: assignedBot.value.name }
               : await this.memberDetails(input.principal)),
             ...input,
-            ...(assignedBot ? { secretAccessEpoch: randomUUID() } : {}),
+            secretAccessEpoch: randomUUID(),
             project: slug,
             version: (old?.version ?? 0) + 1,
           };

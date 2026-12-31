@@ -17,7 +17,7 @@ function response(
     headers: { ...common, "content-type": "application/json", ...headers },
   });
 }
-export function createHttpHandler(service: Service, broker: OAuthBroker) {
+export function createHttpHandler(service: Service, broker: Pick<OAuthBroker,"origin"|"authenticate"|"handle">) {
   return async (
     request: Request,
     detail: RequestDiagnostic = {},

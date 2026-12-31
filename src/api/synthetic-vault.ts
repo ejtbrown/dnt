@@ -26,7 +26,7 @@ export class SyntheticVault implements VaultBridge {
       actor.kind === "user" &&
       actor.role === "Admin" &&
       actor.principal.startsWith("cognito:");
-    const bot = actor.kind === "bot" && actor.principal.startsWith("iam:");
+    const bot = actor.kind === "bot" && (actor.principal.startsWith("iam:") || /^oauth-[a-f0-9]{64}$/.test(actor.principal));
     if (actor.project !== project || (!user && !bot))
       throw new VaultBridgeError("denied");
     if (operation === "provision") {
