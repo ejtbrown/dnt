@@ -24,6 +24,8 @@ export function parseDocumentReference(reference: string) {
   };
 }
 export function parseDirectLink(path: string) {
+  const file = /^\/f\/([A-Z][A-Z0-9]{1,9})\/([0-9a-f-]{36})\/([0-9a-f-]{36})$/.exec(path);
+  if (file) return {kind:"file" as const, project:file[1],fileId:file[2],versionId:file[3]};
   const item = /^\/t\/([A-Z][A-Z0-9]{1,9})-([1-9]\d{0,11})$/.exec(path);
   if (item)
     return {

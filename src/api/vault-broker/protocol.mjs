@@ -17,7 +17,7 @@ const HUMAN_PRINCIPAL = /^cognito:[^\s#]+$/;
 const NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 const ID = /^\d{1,32}$/;
 export const OPERATIONS = Object.freeze(["provision","metadata","put","get","soft_delete","hard_delete_ready","hard_delete","use",...GITHUB_OPERATIONS]);
-export const TOOL_OPERATIONS = Object.freeze(["instagram.read_metrics","instagram.publish","instagram.comment"]);
+export const TOOL_OPERATIONS = Object.freeze(["instagram.read_metrics","instagram.publish","instagram.comment","instagram.publish_reel","facebook.publish_reel"]);
 export const ERROR_CODES = Object.freeze(["conflict","denied","invalid_request","not_found","unavailable","timeout","indeterminate","operation_disabled","not_provisioned"]);
 
 export class VaultBridgeError extends Error {
@@ -97,6 +97,15 @@ export function validateUseArgs(args) {
     // Synthetic adapter never fetches a URL. Production adapter must also
     // enforce exact allowlisted media origin/path, no redirects.
     if(url.protocol!=="https:" || url.username || url.password || url.hash) fail();
+  } else if (["instagram.publish_reel","facebook.publish_reel"].includes(args.operation)) {
+    exact(p,["fileId","versionId","caption","source"]);
+    secretId(p.fileId);secretId(p.versionId);text(p.caption,2200);
+    exact(p.source,["size","sha256","downloadUrl","expiresAt"]);
+    int(p.source.size,24,512*1024*1024);
+    string(p.source.sha256,64,/^[0-9a-f]{64}$/);
+    string(p.source.downloadUrl,8192);string(p.source.expiresAt,35);
+    let u;try{u=new URL(p.source.downloadUrl);}catch{fail();}
+    if(u.protocol!=="https:"||u.username||u.password||u.port||u.hash||!(/^[a-z0-9][a-z0-9.-]*\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/).test(u.hostname))fail();
   } else {
     exact(p,["commentId","message"]); string(p.commentId,32,ID); text(p.message,2200);
   }
@@ -165,6 +174,18 @@ export function validateResult(req,value) {
     } else if(req.args.operation==="instagram.publish"){
       if(Object.hasOwn(inner??{},"publicationId")){exact(inner,["publicationId","status"]);requestId(inner.publicationId);if(inner.status!=="pending"||inner.publicationId!==(req.args.parameters.publicationId??req.requestId))fail();}
       else{exact(inner,["mediaId"]); string(inner.mediaId,32,ID);}
+    } else if (["instagram.publish_reel","facebook.publish_reel"].includes(req.args.operation)) {
+      requestId(inner?.publicationId);
+      if(["pending","failed","reconcile_required"].includes(inner.status))exact(inner,["publicationId","status"]);
+      else if(inner.status==="published"){
+        exact(inner,["publicationId","status","mediaId","permalink"]);string(inner.mediaId,32,ID);
+        string(inner.permalink,500);
+        let u;try{u=new URL(inner.permalink);}catch{fail();}
+        const insta=req.args.operation==="instagram.publish_reel";
+        if(u.protocol!=="https:"||u.username||u.password||u.port||u.search||u.hash||
+          (insta?(!["www.instagram.com","instagram.com"].includes(u.hostname)||!/^\/(?:reel|p)\/[A-Za-z0-9_-]+\/?$/.test(u.pathname)):
+          (!["www.facebook.com","facebook.com"].includes(u.hostname)||!new RegExp("^/(?:reel/|[A-Za-z0-9._-]+/videos/)"+inner.mediaId+"/?$").test(u.pathname))))fail();
+      } else fail();
     } else {
       exact(inner,["commentId"]); string(inner.commentId,32,ID);
     }

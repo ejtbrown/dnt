@@ -58,7 +58,7 @@ export function fixture(
     },
   );
   const directory = new MemoryDirectory(true, [admin]);
-  const service = new Service(serviceDb, new MemoryBlobs(), directory, origin);
+  const service = new Service(serviceDb, new MemoryBlobs(), directory, origin, undefined,undefined,undefined,undefined,undefined,{async upload(key){return {uploadUrl:"https://example.com/"+key,headers:{}}},async verifyAndCommit(){},async discard(){},async download(key){return "https://example.com/"+key}});
   return {
     ...fixture,
     broker,

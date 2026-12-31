@@ -3,6 +3,8 @@ import { createPublicKey } from "node:crypto";
 import { z } from "zod";
 export const configSchema = z
   .object({
+    fileMaxBytes: z.number().int().positive().max(512 * 1024 ** 2).optional(),
+    fileProjectQuotaBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
     account: z.string().regex(/^\d{12}$/),
     region: z.string().regex(/^[a-z]{2}-[a-z]+-\d$/),
     domain: z.string().regex(/^[a-z0-9.-]+$/),

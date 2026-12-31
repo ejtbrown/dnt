@@ -7,7 +7,10 @@ import { MemoryDirectory } from "../src/groups/memory.js";
 import { synchronizeBot } from "../src/bots/sync.js";
 import type { Bot } from "../src/bots/model.js";
 import { SyntheticVault } from "../src/api/synthetic-vault.js";
-import { noSecretGrant } from "../src/shared/secrets.js";
+import { noSecretGrant, useInput } from "../src/shared/secrets.js";
+import { ProjectSecrets } from "../src/api/secrets.js";
+import { botKey, botRegistry } from "../src/bots/model.js";
+import type { Membership, Project } from "../src/shared/model.js";
 import {
   VaultBridgeError,
   type VaultBridge,
@@ -776,4 +779,141 @@ test("permanent deletion is admin-only, fences writes after an uncertain purge, 
   assert.equal((await call("GET", path)).status, 404);
   assert.equal((await call("POST", collection, entry)).status, 409);
   assert.equal((await call("POST", path + "/value/reveal", {})).status, 404);
+});
+
+test("Reel use requires an explicit platform grant and role-checked exact version mint, with no source URL in caller/result", async () => {
+  const fileId = randomUUID(),
+    versionId = randomUUID(),
+    token = "synthetic-private-media-url";
+  const real = new SyntheticVault();
+  let dispatched = 0,
+    minted = 0,
+    denyFile = false,
+    wrongType = false,
+    leak = false;
+  const bridge: VaultBridge = {
+    async request(req) {
+      if (
+        req.operation === "use" &&
+        (req.args.operation === "instagram.publish_reel" ||
+          req.args.operation === "facebook.publish_reel")
+      ) {
+        dispatched++;
+        const p = req.args.parameters;
+        assert.equal(p.fileId, fileId);
+        assert.equal(p.versionId, versionId);
+        assert.equal(p.source.sha256, "a".repeat(64));
+        assert.equal(p.source.downloadUrl, token);
+        assert.equal(req.actor.kind, "bot");
+        assert.equal(req.project, "WORK");
+        return {
+          result: {
+            publicationId: req.requestId,
+            status: "pending",
+            ...(leak ? { downloadUrl: token } : {}),
+          },
+        };
+      }
+      return real.request(req);
+    },
+  };
+  const { call, db, bot, id, path, principal } = await setup(bridge);
+  assert.equal(
+    (await call("POST", "/projects/WORK/secrets", { id, name: "Reel test" }))
+      .status,
+    201,
+  );
+  const project = (await db.get<Project>("PROJECT#WORK", "META"))!;
+  const membership = (await db.get<Membership>(
+    `PRINCIPAL#${principal}`,
+    "PROJECT#WORK",
+  ))!;
+  const readyBot = (await db.get<Bot>(botRegistry, botKey(bot.id)))!;
+  const secrets = new ProjectSecrets(
+    db,
+    bridge,
+    async (p, m, b, f, v, expiry) => {
+      minted++;
+      assert.equal(p.value.slug, "WORK");
+      assert.equal(m.value.principal, principal);
+      assert.equal(b?.value.id, bot.id);
+      assert.equal(f, fileId);
+      assert.equal(v, versionId);
+      assert.equal(expiry, 900);
+      if (denyFile) throw Object.assign(new Error("no role"), { status: 403 });
+      return {
+        fileId,
+        versionId,
+        filename: "approved.mp4",
+        contentType: wrongType ? "image/png" : "video/mp4",
+        size: 64,
+        sha256: "a".repeat(64),
+        downloadUrl: token,
+        expiresAt: new Date().toISOString(),
+      };
+    },
+  );
+  const parameters = { fileId, versionId, caption: "approved" };
+  const request = (operation: string, extra = {}) =>
+    secrets.handle(
+      {
+        method: "POST",
+        path: `/agent/v1/projects/WORK/secrets/${id}/use`,
+        principal,
+        origin: "agent",
+        headers: {},
+        body: { operation, parameters: { ...parameters, ...extra } },
+      },
+      project,
+      membership,
+      readyBot,
+      [id, "use"],
+    );
+  assert.equal(
+    useInput.safeParse({
+      operation: "instagram.publish_reel",
+      parameters: { ...parameters, source: { downloadUrl: token } },
+    }).success,
+    false,
+  );
+  await assert.rejects(request("instagram.publish_reel"), { status: 403 });
+  assert.equal(minted, 0);
+  assert.equal(
+    (
+      await call(
+        "PUT",
+        path + "/grants/" + bot.id,
+        {
+          ...noSecretGrant(),
+          use: true,
+          allowedOperations: ["instagram.publish_reel"],
+        },
+        1,
+      )
+    ).status,
+    200,
+  );
+  await assert.rejects(request("facebook.publish_reel"), { status: 403 });
+  assert.equal(minted, 0);
+  await assert.rejects(
+    request("instagram.publish_reel", { downloadUrl: token }),
+    { status: 400 },
+  );
+  assert.equal(minted, 0);
+  denyFile = true;
+  await assert.rejects(request("instagram.publish_reel"), { status: 403 });
+  assert.equal(dispatched, 0);
+  denyFile = false;
+  wrongType = true;
+  await assert.rejects(request("instagram.publish_reel"), { status: 400 });
+  assert.equal(dispatched, 0);
+  wrongType = false;
+  const result = await request("instagram.publish_reel");
+  assert.equal(result.status, 200);
+  assert.equal(result.body.result.status, "pending");
+  assert.ok(!JSON.stringify(result).includes(token));
+  assert.ok(!JSON.stringify([...db.rows]).includes(token));
+  leak = true;
+  await assert.rejects(request("instagram.publish_reel"), { status: 502 });
+  assert.equal(dispatched, 2);
 });

@@ -14,6 +14,8 @@ export const allowedSecretOperations = [
   "instagram.read_metrics",
   "instagram.publish",
   "instagram.comment",
+  "instagram.publish_reel",
+  "facebook.publish_reel",
 ] as const;
 export type SecretOperation = (typeof allowedSecretOperations)[number];
 export const secretGrantInput = z
@@ -134,6 +136,11 @@ const imageUrl = z.url().refine((value) => {
     value.length <= 2048
   );
 });
+const reelParameters = z.strictObject({
+  fileId: secretIdSchema,
+  versionId: secretIdSchema,
+  caption: socialText,
+});
 export const useInput = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("instagram.read_metrics"),
@@ -147,6 +154,14 @@ export const useInput = z.discriminatedUnion("operation", [
     ]),
   }),
   z.strictObject({
+    operation: z.literal("instagram.publish_reel"),
+    parameters: reelParameters,
+  }),
+  z.strictObject({
+    operation: z.literal("facebook.publish_reel"),
+    parameters: reelParameters,
+  }),
+  z.strictObject({
     operation: z.literal("instagram.comment"),
     parameters: z.strictObject({
       commentId: socialId,
@@ -155,6 +170,38 @@ export const useInput = z.discriminatedUnion("operation", [
   }),
 ]);
 export type SecretUse = z.infer<typeof useInput>;
+const reelResult = (platform: "instagram" | "facebook") =>
+  z.union([
+    z.strictObject({
+      publicationId: publicationIdSchema,
+      status: z.enum(["pending", "failed", "reconcile_required"]),
+    }),
+    z
+      .strictObject({
+        publicationId: publicationIdSchema,
+        status: z.literal("published"),
+        mediaId: socialId,
+        permalink: z.string().max(500).url(),
+      })
+      .refine((x) => {
+        const u = new URL(x.permalink);
+        return (
+          u.protocol === "https:" &&
+          !u.username &&
+          !u.password &&
+          !u.port &&
+          !u.search &&
+          !u.hash &&
+          (platform === "instagram"
+            ? ["www.instagram.com", "instagram.com"].includes(u.hostname) &&
+              /^\/(?:reel|p)\/[A-Za-z0-9_-]+\/?$/.test(u.pathname)
+            : ["www.facebook.com", "facebook.com"].includes(u.hostname) &&
+              new RegExp(
+                "^/(?:reel/|[A-Za-z0-9._-]+/videos/)" + x.mediaId + "/?$",
+              ).test(u.pathname))
+        );
+      }),
+  ]);
 export const useResultSchemas = {
   "instagram.read_metrics": z.strictObject({
     metrics: z.strictObject({
@@ -171,4 +218,24 @@ export const useResultSchemas = {
     }),
   ]),
   "instagram.comment": z.strictObject({ commentId: socialId }),
+  "instagram.publish_reel": reelResult("instagram"),
+  "facebook.publish_reel": reelResult("facebook"),
 } as const;
+
+/** Only the service's role-checked mint may append a trusted media descriptor.
+ * The external schema never accepts URLs or source metadata for reel calls. */
+export type ReelSource = {
+  size: number;
+  sha256: string;
+  downloadUrl: string;
+  expiresAt: string;
+};
+export type VaultSecretUse =
+  | Exclude<
+      SecretUse,
+      { operation: "instagram.publish_reel" | "facebook.publish_reel" }
+    >
+  | {
+      operation: "instagram.publish_reel" | "facebook.publish_reel";
+      parameters: z.infer<typeof reelParameters> & { source: ReelSource };
+    };

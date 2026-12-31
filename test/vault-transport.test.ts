@@ -21,6 +21,15 @@ import {
   useInput,
 } from "../src/shared/secrets.js";
 
+const legacyUse = (input: unknown) => {
+  const a = useInput.parse(input);
+  if (
+    a.operation === "instagram.publish_reel" ||
+    a.operation === "facebook.publish_reel"
+  )
+    throw new Error("Legacy fixture cannot use reel operation");
+  return a;
+};
 const { privateKey, publicKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
   publicKeyEncoding: { type: "spki", format: "pem" },
@@ -229,7 +238,7 @@ test("DNT principal/grant shape survives encrypted transport, and denied grant n
     grant,
     secretId: randomUUID(),
     operation: "use",
-    args: useInput.parse({
+    args: legacyUse({
       operation: "instagram.read_metrics",
       parameters: { mediaId: "123" },
     }),
@@ -283,7 +292,7 @@ test("DNT value and operation limits match the stricter wire schema", () => {
       parameters: { commentId: "123", message: "synthetic" },
     },
   ]) {
-    const parsed = useInput.parse(args);
+    const parsed = legacyUse(args);
     assert.doesNotThrow(() =>
       authorizeRequest({
         requestId: randomUUID(),
@@ -392,7 +401,7 @@ test("Instagram publish continuation uses the same exact ID across encrypted bro
     secretId: randomUUID(),
     operation: "use",
     grant: { ...grant, allowedOperations: ["instagram.publish"] },
-    args: useInput.parse({
+    args: legacyUse({
       operation: "instagram.publish",
       parameters: {
         imageUrl: "https://example.invalid/fixture.jpg",
@@ -406,7 +415,7 @@ test("Instagram publish continuation uses the same exact ID across encrypted bro
   const resume: VaultRequest = {
     ...start,
     requestId: randomUUID(),
-    args: useInput.parse({
+    args: legacyUse({
       operation: "instagram.publish",
       parameters: { publicationId },
     }),

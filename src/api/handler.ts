@@ -1,3 +1,4 @@
+import { configuredFiles } from "./file-storage.js";
 import {
   botKey,
   botRegistry,
@@ -36,6 +37,9 @@ const service = new Service(
     : undefined,
   vaultBridge,
   process.env.GITHUB_REPO_AUTH_ENABLED === "true" ? vaultBridge : undefined,
+  configuredFiles(),
+  process.env.FILE_MAX_BYTES ? Number(process.env.FILE_MAX_BYTES) : undefined,
+  process.env.FILE_PROJECT_QUOTA_BYTES ? Number(process.env.FILE_PROJECT_QUOTA_BYTES) : undefined,
 );
 export async function handler(event: any) {
   const headers = {

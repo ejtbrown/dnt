@@ -1,4 +1,4 @@
-import type { SecretGrant, SecretUse } from "../shared/secrets.js";
+import type { SecretGrant, VaultSecretUse } from "../shared/secrets.js";
 
 export interface VaultActor {
   principal: string;
@@ -25,7 +25,7 @@ export type VaultOperation =
       expectedVersion: number;
     }
   | { operation: "soft_delete"; secretId: string; expectedVersion: number }
-  | { operation: "use"; secretId: string; args: SecretUse };
+  | { operation: "use"; secretId: string; args: VaultSecretUse };
 export type VaultRequest = BaseRequest & VaultOperation;
 export type VaultBridgeFailure =
   | "conflict"

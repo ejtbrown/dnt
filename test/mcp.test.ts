@@ -140,7 +140,7 @@ test("MCP exposes the full project, hierarchy, workflow, assignment, docs/histor
     const response = await client.callTool({
       name,
       arguments: {
-        ...(operations.find((o) => o.name === name)?.method !== "GET"
+        ...(operations.find((o) => o.name === name)?.method !== "GET" && name !== "download_file_version"
           ? { agentName: "Lifecycle Agent" }
           : {}),
         ...args,
@@ -608,6 +608,23 @@ test("MCP exposes the full project, hierarchy, workflow, assignment, docs/histor
       ...scope,
       expectedVersion: current.version,
     });
+    const upload=await call("begin_file_upload",{project:"ROOT",idempotencyKey:randomUUID(),input:{tier:"User",path:"sample.txt",size:3,sha256:"a".repeat(64),contentType:"text/plain"}});
+    const fileId=upload.fileId,versionId=upload.versionId;
+    await call("complete_file_upload",{project:"ROOT",fileId,versionId});
+    await call("list_project_files",{project:"ROOT"});
+    await call("get_project_file",{project:"ROOT",fileId});
+    await call("list_file_versions",{project:"ROOT",fileId});
+    await call("get_file_version",{project:"ROOT",fileId,versionId});
+    await call("download_file_version",{project:"ROOT",fileId,versionId});
+    await call("rename_project_file",{project:"ROOT",fileId,expectedVersion:1,patch:{path:"renamed.txt"}});
+    await call("delete_project_file",{project:"ROOT",fileId,expectedVersion:2});
+    await call("list_deleted_files",{project:"ROOT"});
+    await call("restore_project_file",{project:"ROOT",fileId,expectedVersion:3});
+    await call("delete_project_file",{project:"ROOT",fileId,expectedVersion:4});
+    const fenced=await call("purge_project_file",{project:"ROOT",fileId,expectedVersion:5});
+    assert.equal(fenced.purged,false);
+    assert.equal((await call("purge_project_file",{project:"ROOT",fileId,expectedVersion:fenced.version})).purged,false);
+    assert.equal((await call("purge_project_file",{project:"ROOT",fileId,expectedVersion:fenced.version})).purged,true);
     const beforeDelete = await call("get_project", { project: "ROOT" });
     await call("delete_project", {
       project: "ROOT",

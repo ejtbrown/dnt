@@ -1,3 +1,4 @@
+import { uploadInput, renameInput } from "../src/shared/files.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { repoInput, repoPatch } from "../src/shared/repos.js";
@@ -551,7 +552,7 @@ const pathParameter = (name: string) => ({
   required: true,
   schema: ["tree", "role"].includes(name)
     ? { type: "string", enum: roles }
-    : name === "sessionId"
+    : ["sessionId","fileId","versionId"].includes(name)
       ? { type: "string", format: "uuid" }
       : string,
 });
@@ -575,7 +576,7 @@ function route(
   const parameters: unknown[] = [...path.matchAll(/\{([^}]+)\}/g)].map((m) =>
     pathParameter(m[1]),
   );
-  if (method === "post")
+  if (method === "post" && !["completeFileUpload","downloadFileVersion","restoreProjectFile","purgeProjectFile"].includes(operationId))
     parameters.push(
       header(
         "Idempotency-Key",
@@ -1368,6 +1369,30 @@ route(
   undefined,
   { paginated: true },
 );
+const fileVersionSchema=object({fileId:string,versionId:string,filename:string,contentType:string,size:{type:"integer"},sha256:string,createdAt:date,url:string});
+schemas.FileVersion=fileVersionSchema;
+schemas.FileVersionPage=object({items:{type:"array",items:ref("FileVersion")},nextCursor:string},["items"]);
+schemas.ProjectFile=object({fileId:string,project:string,tier:{enum:roles},path:string,version,latestVersionId:string,size:{type:"integer"},contentType:string,sha256:string,updatedAt:date,deletedAt:date,purging:{type:"boolean"}},["fileId","project","tier","path","version","updatedAt"]);
+schemas.ProjectFilePage=object({items:{type:"array",items:ref("ProjectFile")},nextCursor:string,maxFileSize:{type:"integer"},projectQuota:{type:"integer"}},["items","maxFileSize","projectQuota"]);
+schemas.FileUploadInput=z.toJSONSchema(uploadInput);
+schemas.FileRenameInput=z.toJSONSchema(renameInput);
+schemas.FileUpload=object({fileId:string,versionId:string,uploadUrl:string,headers:{type:"object",additionalProperties:string},expiresAt:date});
+schemas.FileDownload=object({...fileVersionSchema.properties,downloadUrl:string,expiresAt:date});
+const files="/projects/{project}/files", file=files+"/{fileId}", v=file+"/versions/{versionId}";
+schemas.FilePurgeResult=object({purged:{type:"boolean"},version},["purged"]);
+route(files+"/trash","get","listDeletedFiles","List deleted tier-authorized files","ProjectFilePage",undefined,{paginated:true});
+route(file+"/restore","post","restoreProjectFile","Restore a deleted file","ProjectFile",undefined,{version:true,status:200});
+route(file+"/purge","post","purgeProjectFile","Permanently delete all stored versions in resumable steps","FilePurgeResult",undefined,{version:true,status:202});
+route(files,"get","listProjectFiles","List authorized role-tiered files","ProjectFilePage",undefined,{paginated:true});
+route(file,"get","getProjectFile","Read file metadata","ProjectFile");
+route(file+"/versions","get","listFileVersions","List pinned immutable file versions","FileVersionPage",undefined,{paginated:true});
+route(v,"get","getFileVersion","Read exact file version metadata","FileVersion");
+route(files+"/uploads","post","beginFileUpload","Reserve exact SHA-256 and size; upload directly to signed PUT URL","FileUpload","FileUploadInput");
+route(v+"/complete","post","completeFileUpload","Verify bytes and finalize immutable version","FileVersion");
+route(v+"/download","post","downloadFileVersion","Mint a short-lived exact version download URL","FileDownload",undefined,{status:200});
+route(file,"patch","renameProjectFile","Rename file within current tier","ProjectFile","FileRenameInput",{version:true});
+route(file,"delete","deleteProjectFile","Soft-delete file and revoke all pinned links","ProjectFile",undefined,{version:true,status:200});
+
 export const specification = {
   openapi: "3.1.0",
   info: {
