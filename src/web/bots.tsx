@@ -6,13 +6,13 @@ import type {
   IntegrationStatus,
 } from "../bots/integrations.js";
 import {
-  agentBossInput,
   agentBossKey,
   codexHosts,
   type AgentBoss,
   type Bot,
   type BotInput,
 } from "../bots/model.js";
+import type { AgentBossCandidatePage } from "../bots/agent-boss-directory.js";
 import type { Membership, Project, Role } from "../shared/model.js";
 import { all, api, ApiError } from "./api.js";
 import { UserPicker } from "./groups.js";
@@ -677,46 +677,44 @@ function BotForm({
     `bot:agent-bosses:${suffix}`,
     bot?.agentBosses ?? [],
   );
-  const [agentLabel, setAgentLabel] = useState("");
-  const [agentTeam, setAgentTeam] = useState("");
-  const [agentApp, setAgentApp] = useState("");
-  const [agentUser, setAgentUser] = useState("");
-  const [agentKind, setAgentKind] = useState<"user" | "bot">("user");
-  const [agentBot, setAgentBot] = useState("");
-  const [agentError, setAgentError] = useState("");
+  const [candidatePage, setCandidatePage] = useState<AgentBossCandidatePage>();
+  const [candidateKey, setCandidateKey] = useState("");
+  const [candidateRevision, setCandidateRevision] = useState(0);
+  const [candidateError, setCandidateError] = useState("");
+  useEffect(() => {
+    if (!admin) return;
+    let cancelled = false;
+    const load = async () => {
+      setCandidatePage(undefined);
+      setCandidateError("");
+      try {
+        const page = await api<AgentBossCandidatePage>(
+          "/bots/agent-boss-candidates" +
+            (bot ? "?bot=" + encodeURIComponent(bot.id) : ""),
+        );
+        if (!cancelled) setCandidatePage(page);
+      } catch (error) {
+        if (!cancelled) setCandidateError((error as Error).message);
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [admin, bot?.id, candidateRevision]);
+  const candidates = (candidatePage?.items ?? []).filter(
+    (candidate) =>
+      !agentBosses.some(
+        (boss) => agentBossKey(boss) === agentBossKey(candidate),
+      ),
+  );
   function addAgentBoss() {
-    setAgentError("");
-    const parsed = agentBossInput.safeParse({
-      label: agentLabel,
-      teamId: agentTeam.trim(),
-      appId: agentApp.trim(),
-      userId: agentUser.trim(),
-      botId: agentKind === "bot" ? agentBot.trim() : null,
-    });
-    if (!parsed.success) {
-      setAgentError(
-        "Enter a label and valid Slack workspace, app, user, and (for bots) bot IDs.",
-      );
-      return;
-    }
-    if (
-      agentBosses.some(
-        (boss) => agentBossKey(boss) === agentBossKey(parsed.data),
-      )
-    ) {
-      setAgentError("This exact agent identity is already allowed.");
-      return;
-    }
-    if (agentBosses.length >= 20) {
-      setAgentError("You can add up to 20 agent bosses.");
-      return;
-    }
-    setAgentBosses([...agentBosses, parsed.data]);
-    setAgentLabel("");
-    setAgentTeam("");
-    setAgentApp("");
-    setAgentUser("");
-    setAgentBot("");
+    const candidate = candidates.find(
+      (boss) => agentBossKey(boss) === candidateKey,
+    );
+    if (!candidate || agentBosses.length >= 20) return;
+    setAgentBosses([...agentBosses, candidate]);
+    setCandidateKey("");
   }
   const [hosts, setHosts] = useDraftState<NonNullable<BotInput["codexHosts"]>>(
     `bot:hosts:${suffix}`,
@@ -797,45 +795,14 @@ function BotForm({
       <fieldset>
         <legend>Agent bosses (Slack)</legend>
         <p>
-          Allow specific authenticated Slack sender identities to request work.
-          This does not grant DNT account access, bot configuration access, or
-          new project/channel permissions. Use IDs verified from Slack event
-          metadata, not a display name or mention. ChatGPT's connected Slack
-          account may send through your user ID and an app ID; choose
-          “App-mediated user” only if the Slack event has no bot ID. For a bot
-          such as self-Jarvis, use its exact app, user and bot IDs from a
-          verified Slack event.
+          Select existing Slack agents that may request work from this bot. This
+          does not grant DNT account, configuration, or project access.
         </p>
         {!agentBosses.length && <p>No agent bosses configured.</p>}
         <ul>
           {agentBosses.map((boss) => (
             <li key={agentBossKey(boss)}>
-              {admin ? (
-                <label>
-                  Agent boss label
-                  <input
-                    required
-                    maxLength={100}
-                    value={boss.label}
-                    onChange={(e) =>
-                      setAgentBosses(
-                        agentBosses.map((value) =>
-                          agentBossKey(value) === agentBossKey(boss)
-                            ? { ...value, label: e.target.value }
-                            : value,
-                        ),
-                      )
-                    }
-                  />
-                </label>
-              ) : (
-                <strong>{boss.label}</strong>
-              )}
-              {" — "}
-              <code>
-                {boss.teamId} / {boss.appId} / {boss.userId} /{" "}
-                {boss.botId ?? "app-mediated user"}
-              </code>
+              <strong>{boss.label}</strong>
               {admin && (
                 <button
                   type="button"
@@ -858,76 +825,70 @@ function BotForm({
         {admin && (
           <>
             <label>
-              Agent label
-              <input
-                maxLength={100}
-                value={agentLabel}
-                onChange={(e) => setAgentLabel(e.target.value)}
-              />
-            </label>
-            <label>
-              Slack workspace ID
-              <input
-                maxLength={32}
-                placeholder="T…"
-                value={agentTeam}
-                onChange={(e) => setAgentTeam(e.target.value)}
-              />
-            </label>
-            <label>
-              Slack app ID
-              <input
-                maxLength={32}
-                placeholder="A…"
-                value={agentApp}
-                onChange={(e) => setAgentApp(e.target.value)}
-              />
-            </label>
-            <label>
-              Slack sender user ID
-              <input
-                maxLength={32}
-                placeholder="U…"
-                value={agentUser}
-                onChange={(e) => setAgentUser(e.target.value)}
-              />
-            </label>
-            <label>
-              Agent sender type
+              Agent boss
               <select
-                value={agentKind}
-                onChange={(e) =>
-                  setAgentKind(e.target.value === "bot" ? "bot" : "user")
+                value={candidateKey}
+                onChange={(e) => setCandidateKey(e.target.value)}
+                disabled={
+                  busy ||
+                  !candidatePage?.available ||
+                  !candidates.length ||
+                  agentBosses.length >= 20
                 }
               >
-                <option value="user">App-mediated user (no bot ID)</option>
-                <option value="bot">Slack bot (requires bot ID)</option>
+                <option value="">Choose an agent…</option>
+                {candidates.map((boss) => (
+                  <option key={agentBossKey(boss)} value={agentBossKey(boss)}>
+                    {boss.label} (
+                    {boss.botId === null ? "app connection" : "Slack bot"})
+                  </option>
+                ))}
               </select>
             </label>
-            {agentKind === "bot" && (
-              <label>
-                Slack bot ID
-                <input
-                  maxLength={32}
-                  placeholder="B…"
-                  value={agentBot}
-                  onChange={(e) => setAgentBot(e.target.value)}
-                />
-              </label>
+            {!candidatePage && !candidateError && (
+              <p role="status">Loading Slack agents…</p>
             )}
-            {agentError && (
-              <p role="alert" className="error">
-                {agentError}
+            {candidatePage && !candidatePage.available && (
+              <p>
+                Slack agent directory is temporarily unavailable. Existing
+                bosses are unchanged.
               </p>
             )}
-            <button
-              type="button"
-              className="secondary"
-              disabled={busy || agentBosses.length >= 20}
-              onClick={addAgentBoss}
-            >
-              Add agent boss
-            </button>
+            {candidatePage?.available && !candidates.length && (
+              <p>No additional eligible Slack agents found.</p>
+            )}
+            {candidateError && (
+              <p role="alert" className="error">
+                {candidateError}
+              </p>
+            )}
+            <div className="form-actions">
+              <button
+                type="button"
+                className="quiet"
+                disabled={busy}
+                onClick={() => {
+                  setCandidateKey("");
+                  setCandidateRevision((v) => v + 1);
+                }}
+              >
+                Refresh agents
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={
+                  busy ||
+                  !candidates.some(
+                    (boss) => agentBossKey(boss) === candidateKey,
+                  ) ||
+                  agentBosses.length >= 20
+                }
+                onClick={addAgentBoss}
+              >
+                Add agent boss
+              </button>
+            </div>
           </>
         )}
       </fieldset>

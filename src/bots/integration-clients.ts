@@ -405,6 +405,35 @@ export class SlackClient implements SlackWorkspace {
     return id.data;
   }
 
+  async listWorkspaceMembers(token: string) {
+    await this.authenticate(token);
+    const members: Record<string, unknown>[] = [];
+    const cursors = new Set<string>();
+    let cursor = "";
+    do {
+      const response = await this.call(
+        "users.list",
+        { limit: 200, ...(cursor ? { cursor } : {}) },
+        token,
+        true,
+      );
+      if (!Array.isArray(response.members))
+        throw new IntegrationError("Slack returned no member directory.");
+      members.push(...response.members);
+      cursor = response.response_metadata?.next_cursor ?? "";
+      if (
+        typeof cursor !== "string" ||
+        cursors.has(cursor) ||
+        cursors.size >= 20
+      )
+        throw new IntegrationError(
+          "Slack member directory pagination was incomplete.",
+        );
+      if (cursor) cursors.add(cursor);
+    } while (cursor);
+    return members;
+  }
+
   async lookupBoss(token: string, email: string) {
     try {
       const { user } = await this.call(

@@ -3,6 +3,8 @@ import type {RepoAuthorizationBridge} from "./repo-auth-bridge.js";
 import { ProjectSecrets, SecretError } from "./secrets.js";
 import type { VaultBridge } from "./vault-bridge.js";
 import {
+  agentBossKey,
+  type AgentBoss,
   botId,
   botInput,
   botPatch,
@@ -31,6 +33,7 @@ import {
   type AvatarDraft,
 } from "../bots/avatar-drafts.js";
 import { runnerSlackAccess } from "../bots/slack-access.js";
+import { readAgentBossCandidates } from "../bots/agent-boss-directory.js";
 import { requestBotSync } from "../bots/sync.js";
 import {
   changeKey,
@@ -840,6 +843,17 @@ export class Service {
         },
       };
     }
+    if (id === "agent-boss-candidates" && !section && method === "GET") {
+      if (!admin) throw new HttpError(403, "Only a DNT administrator can choose agent bosses");
+      const targetId = req.query?.bot;
+      let target: Bot | undefined;
+      if (targetId) {
+        if (!botId.safeParse(targetId).success) throw new HttpError(400, "Invalid bot ID");
+        target = (await this.db.get<Bot>(botRegistry, botKey(targetId)))?.value;
+        if (!target || target.status !== "ready") throw new HttpError(404, "Bot not found");
+      }
+      return { status: 200, body: await readAgentBossCandidates(this.db, target), privateResponse: true };
+    }
     if (!id && method === "POST") {
       if (!admin)
         throw new HttpError(403, "Only a DNT administrator can create bots");
@@ -850,6 +864,7 @@ export class Service {
         );
       const input = botInput.parse(req.body);
       await this.verifyBosses(input.bosses);
+      if (input.agentBosses?.length) input.agentBosses = await this.verifyAgentBosses(input.agentBosses);
       return this.mutate(
         req,
         undefined,
@@ -994,6 +1009,7 @@ export class Service {
       )
         throw new HttpError(403, "Only a DNT administrator can change bosses");
       if (patch.bosses) await this.verifyBosses(patch.bosses);
+      if (patch.agentBosses) patch.agentBosses = await this.verifyAgentBosses(patch.agentBosses, bot.value);
       if (bot.value.status !== "ready")
         throw new HttpError(409, "Wait for IAM enrollment before editing");
       this.expected(req, bot);
@@ -1227,6 +1243,21 @@ export class Service {
       },
       botRegistry,
     );
+  }
+  private async verifyAgentBosses(bosses: AgentBoss[], target?: Bot) {
+    const existing = new Map((target?.agentBosses ?? []).map((boss) => [agentBossKey(boss), boss]));
+    if (bosses.every((boss) => existing.has(agentBossKey(boss))))
+      return bosses.map((boss) => existing.get(agentBossKey(boss))!);
+    const directory = await readAgentBossCandidates(this.db, target);
+    if (!directory.available)
+      throw new HttpError(409, "Slack agent directory is not current. Reload candidates and try again.");
+    const candidates = new Map(directory.items.map((boss) => [agentBossKey(boss), boss]));
+    return bosses.map((boss) => {
+      const key = agentBossKey(boss);
+      const verified = existing.get(key) ?? candidates.get(key);
+      if (!verified) throw new HttpError(400, "Choose an existing Slack agent from the candidate list");
+      return verified;
+    });
   }
   private async verifyBosses(bosses: string[]) {
     const users = await Promise.all(
