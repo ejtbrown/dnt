@@ -104,7 +104,8 @@ function fixture(
         if (optionsArgument.sendFailure) throw new Error(marker);
         const opened = openRequest(queueCiphertext, privateKey);
         assert.deepEqual(opened.request, input);
-        assert.ok(opened.expiresAt - opened.issuedAt <= 8000);
+        const reel=input.operation==="use"&&(input.args.operation==="instagram.publish_reel"||input.args.operation==="facebook.publish_reel");
+        assert.equal(opened.expiresAt-opened.issuedAt,reel?22000:8000);
         tableCiphertext = sealResponse(
           input.requestId,
           opened.responseKey,
@@ -522,4 +523,16 @@ test("merge grants require explicit exact target branch list before an encrypted
     sha: "b".repeat(40),
     contentBase64: "c3ludGhldGlj",
   });
+});
+
+test("only exact pinned reel operations receive extended 22s broker envelope and no retry",async()=>{
+  for(const operation of ["instagram.publish_reel","facebook.publish_reel"] as const){
+    const req:VaultRequest={requestId:randomUUID(),project:"FIXTURE",actor:botActor,secretId:randomUUID(),operation:"use",grant:{...grant,allowedOperations:[operation]},args:{operation,parameters:{fileId:randomUUID(),versionId:randomUUID(),caption:"synthetic reel",source:{size:64,sha256:"a".repeat(64),downloadUrl:"https://dnt-data-files.s3.us-east-2.amazonaws.com/objects/FIXTURE/user/file/version?X-Amz-Signature=fake",expiresAt:new Date(Date.now()+900000).toISOString()}}}};
+    const ok=fixture(req,{ok:true,value:{result:{publicationId:req.requestId,status:"pending"}}});
+    assert.deepEqual(await ok.bridge.request(req),{result:{publicationId:req.requestId,status:"pending"}});
+    assert.deepEqual(ok.counts(),{sends:1,reads:1});
+    const ambiguous=fixture(req,{ok:true,value:{result:{publicationId:req.requestId,status:"pending"}}},{sendFailure:true});
+    await assert.rejects(ambiguous.bridge.request(req));
+    assert.deepEqual(ambiguous.counts(),{sends:1,reads:0});
+  }
 });

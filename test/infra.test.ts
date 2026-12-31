@@ -540,7 +540,7 @@ test("Vault producer permissions attach only to the original API role and exact 
       "ApiFunctionServiceRole",
     ),
   );
-  assert.equal(api[1].Properties.Timeout, 15);
+  assert.equal(api[1].Properties.Timeout, 28);
   assert.deepEqual(
     api[1].Properties.Environment.Variables.VAULT_BRIDGE_QUEUE_URL,
     bridge.queueUrl,

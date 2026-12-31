@@ -43,20 +43,26 @@ export function configuredVaultBridge(
       return undefined;
     // SQS SendMessage and DDB GetItem share this one bounded deadline. SDK
     // attempts are explicitly capped at one; ambiguous writes must not retry.
-    const transport = new VaultBridgeTransport({
+    const options = {
       queueUrl,
       tableName,
       publicKeyPem,
       sqs: clients?.sqs ?? new SQSClient({ maxAttempts: 1 }),
       ddb: clients?.ddb ?? new DynamoDBClient({ maxAttempts: 1 }),
       commands: { SendMessageCommand, GetItemCommand },
-      timeoutMs: 8_000,
       pollMs: 250,
-    });
+    };
+    const transport = new VaultBridgeTransport({...options,timeoutMs:8_000});
+    // Reel preflight hashes the approved DNT object before asking Meta to ingest it.
+    // Preserve the existing short timeout for secrets and GitHub operations; only
+    // these two typed broker operations receive the extended bounded window.
+    const reelTransport = new VaultBridgeTransport({...options,timeoutMs:22_000});
     return {
       async request(input: VaultRequest | RepoAuthRequest) {
         try {
-          return await transport.request(input);
+          const isReel=input.operation==="use"&&
+            (input.args.operation==="instagram.publish_reel"||input.args.operation==="facebook.publish_reel");
+          return await (isReel?reelTransport:transport).request(input);
         } catch (error) {
           // The application's SecretError handler recognizes its own error
           // type, not the transport's; never propagate raw SDK/provider text.

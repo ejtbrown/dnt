@@ -143,7 +143,7 @@ export class AppStack extends Stack {
       architecture: lambda.Architecture.ARM_64,
       handler: "index.handler",
       code: lambda.Code.fromAsset("dist/api"),
-      timeout: Duration.seconds(15),
+      timeout: Duration.seconds(28),
       memorySize: 256,
       logGroup: functionLogs,
       environment: {
